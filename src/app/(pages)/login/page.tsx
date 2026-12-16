@@ -1,8 +1,46 @@
 
+'use client'
+
 import Link from 'next/link'
-import React from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import React, { Suspense, useState } from 'react'
+import OtpStep, { type Challenge } from '@/_components/ui/OtpStep'
+import { api, messageOf } from '@/lib/api'
+
+const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/')
 
 const Login = () => {
+  const router = useRouter()
+  const params = useSearchParams()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [challenge, setChallenge] = useState<Challenge | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const done = () => {
+    router.replace(safeNext(params.get('next')))
+    router.refresh()
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api<{ twoFactorRequired: boolean } & Challenge>('/auth/login', {
+        body: { identifier: email.trim(), password },
+      })
+      if (r.twoFactorRequired) setChallenge(r)
+      else done()
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="
       flex min-h-screen flex-col md:flex-row
@@ -94,7 +132,10 @@ const Login = () => {
 
           {/* FORM */}
           <div className="mt-4 flex-col flex gap-3">
-            <form>
+            {challenge ? (
+              <OtpStep challenge={challenge} verifyPath="/auth/login/verify" onChallenge={setChallenge} onDone={done} />
+            ) : (
+            <form onSubmit={submit}>
 
               {/* EMAIL */}
               <div className="flex flex-col gap-2">
@@ -107,6 +148,10 @@ const Login = () => {
                   name="email"
                   id="email"
                   placeholder="alex@gmail.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="username"
+                  required
                   className="bg-gray-200 border-gray-300 border-2 rounded-xl p-3 md:p-4 w-full outline-none focus:border-purple-500"
                 />
               </div>
@@ -123,6 +168,10 @@ const Login = () => {
                   name="password"
                   id="password"
                   placeholder="******"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
                   className="bg-gray-200 border-gray-300 border-2 rounded-xl p-3 md:p-4 w-full outline-none focus:border-purple-500"
                 />
 
@@ -140,14 +189,15 @@ const Login = () => {
               {/* SIGN IN */}
               <div className="flex flex-col items-center gap-2.5 mt-4">
 
+                {error && (
+                  <p role="alert" className="w-full rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">{error}</p>
+                )}
                 <button
                   type="submit"
-                  className="rounded-2xl p-4 w-full border-none text-white font-bold bg-gradient-to-r from-[#405CF5] to-[#7541F5] hover:opacity-90 transition"
+                  disabled={busy}
+                  className="rounded-2xl p-4 w-full border-none text-white font-bold bg-gradient-to-r from-[#405CF5] to-[#7541F5] hover:opacity-90 transition disabled:opacity-60"
                 >
-                <Link href='/'>
-               
-                  Sign in 
-                  </Link>
+                  {busy ? 'Signing in...' : 'Sign in'}
                 </button>
 
                 {/* MOBILE SECURITY */}
@@ -178,6 +228,7 @@ const Login = () => {
               </div>
 
             </form>
+            )}
           </div>
 
         </div>
@@ -200,4 +251,10 @@ const Login = () => {
   )
 }
 
-export default Login
+export default function LoginPage() {
+  return (
+    <Suspense>
+      <Login />
+    </Suspense>
+  )
+}

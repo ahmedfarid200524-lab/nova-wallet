@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { api, type Me } from "@/lib/api";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faHouse,
@@ -11,6 +13,9 @@ import {
   faFileLines,
   faUser,
   faShieldHalved,
+  faBell,
+  faCircleQuestion,
+  faUserShield,
 } from "@fortawesome/free-solid-svg-icons";
 
 const links = [
@@ -20,8 +25,12 @@ const links = [
   { href: "/Cards", label: "Cards", icon: faCreditCard },
   { href: "/Statements", label: "Statements", icon: faFileLines },
   { href: "/Profile", label: "Profile", icon: faUser },
+  { href: "/Notifications", label: "Notifications", icon: faBell },
   { href: "/Security", label: "Security", icon: faShieldHalved },
+  { href: "/Help", label: "Help and support", icon: faCircleQuestion },
 ];
+
+const adminLink = { href: "/admin", label: "Admin console", icon: faUserShield };
 
 // Shown in the bottom bar on small screens (Send goes in the center)
 const mobileOrder = ["/", "/Activity", "/Transaction", "/Cards", "/Profile"];
@@ -29,6 +38,19 @@ const mobileLabels: Record<string, string> = { "/Transaction": "Send" };
 
 const Navbar = () => {
   const pathname = usePathname();
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // The admin link only appears for administrators. Any failure (signed out, offline) just hides it.
+  useEffect(() => {
+    let alive = true;
+    api<Me>("/me")
+      .then((m) => alive && setIsAdmin(m.role === "admin"))
+      .catch(() => alive && setIsAdmin(false));
+    return () => {
+      alive = false;
+    };
+  }, [pathname]);
+  const sideLinks = isAdmin ? [...links, adminLink] : links;
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -50,7 +72,7 @@ const Navbar = () => {
 
         <nav aria-label="Main">
           <ul className="flex flex-col gap-1.5">
-            {links.map(({ href, label, icon }) => {
+            {sideLinks.map(({ href, label, icon }) => {
               const active = isActive(href);
               return (
                 <li key={href}>

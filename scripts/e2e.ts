@@ -256,6 +256,25 @@ async function main() {
   for (let i = 0; i < 6; i++) last = await lockC.post("/api/auth/login", { identifier: aEmail, password: "bad-password-" + i });
   check("account locks after repeated failures (429 + Retry-After)", last!.status === 429 && !!last!.headers.get("retry-after"), last!.body);
 
+  console.log("\n[13] Forgot / reset password");
+  const R = new Client();
+  const rPhone = "015" + rnd(), rEmail = `r_${run}@nova.test`;
+  await signUp(R, { name: "Reset Person", email: rEmail, phone: rPhone, nationalId: "29601011" + "2" + "2222" + "3", password: pw });
+  const fUnknown = await ANON.post("/api/auth/forgot-password", { identifier: `nobody_${run}@nova.test` });
+  const fKnown = await ANON.post("/api/auth/forgot-password", { identifier: rEmail });
+  check("unknown and known accounts get the same response shape", fUnknown.status === 200 && fKnown.status === 200 && !!fUnknown.body.data.challengeId && !!fKnown.body.data.challengeId);
+  check("no code issued for unknown account", !fUnknown.body.data.devCode && !!fKnown.body.data.devCode);
+  const badReset = await ANON.post("/api/auth/reset-password", { challengeId: fKnown.body.data.challengeId, code: fKnown.body.data.devCode === "000000" ? "111111" : "000000", newPassword: "Reset-pass-123" });
+  check("wrong reset code refused", badReset.status === 422 && badReset.body.error.code === "invalid_otp");
+  const fakeReset = await ANON.post("/api/auth/reset-password", { challengeId: fUnknown.body.data.challengeId, code: "123456", newPassword: "Reset-pass-123" });
+  check("reset with the fake challenge refused", fakeReset.status === 422);
+  const goodReset = await ANON.post("/api/auth/reset-password", { challengeId: fKnown.body.data.challengeId, code: fKnown.body.data.devCode, newPassword: "Reset-pass-123" });
+  check("correct code resets the password", goodReset.status === 200, goodReset.body);
+  check("old session is signed out", (await R.get("/api/me")).status === 401);
+  check("old password no longer works", (await new Client().post("/api/auth/login", { identifier: rEmail, password: pw })).status === 401);
+  check("new password works", (await new Client().post("/api/auth/login", { identifier: rEmail, password: "Reset-pass-123" })).status === 200);
+  check("reset code can't be reused", (await ANON.post("/api/auth/reset-password", { challengeId: fKnown.body.data.challengeId, code: fKnown.body.data.devCode, newPassword: "Another-pass-456" })).status === 422);
+
   console.log(`\n${failed === 0 ? "ALL PASSED" : "FAILURES"}: ${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }

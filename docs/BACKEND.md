@@ -33,7 +33,7 @@ In development the OTP code is echoed in API responses as `devCode` and printed 
 
 | Area | Endpoint | Requirement |
 |---|---|---|
-| Auth | `POST /auth/register`, `/auth/register/verify`, `/auth/login`, `/auth/login/verify`, `/auth/otp/resend`, `/auth/logout`, `/auth/change-password` | FR-01, 02, 13, 17 |
+| Auth | `POST /auth/register`, `/auth/register/verify`, `/auth/login`, `/auth/login/verify`, `/auth/otp/resend`, `/auth/logout`, `/auth/change-password`, `/auth/forgot-password`, `/auth/reset-password` | FR-01, 02, 13, 17 |
 | Profile | `GET/PATCH /me`, `GET/PATCH /me/security`, `POST /me/identity` | FR-03, 12 |
 | Wallet | `GET /wallet` (balance + limit usage), `POST /wallet/add-money`, `POST /wallet/withdraw` | FR-04-07, 14 |
 | Cards | `GET/POST /cards`, `DELETE /cards/{id}`, `POST /cards/{id}/default` | FR-06 |
@@ -44,6 +44,12 @@ In development the OTP code is echoed in API responses as `devCode` and printed 
 | Statements | `GET /statements`, `GET /statements/export?month=2026-12` (CSV) | Statements page |
 | Admin | `GET /admin/stats`, `/admin/users`, `/admin/users/{id}`, `POST /admin/users/{id}/status`, `/identity`, `GET /admin/transactions`, `/admin/transactions/{id}`, `POST .../reverse`, `GET /admin/complaints`, `PATCH /admin/complaints/{id}`, `GET /admin/risk-flags`, `PATCH /admin/risk-flags/{id}`, `GET /admin/audit`, `GET /admin/reconcile` | FR-15, 18, NFR-07, 12 |
 | Ops | `GET /health` | NFR-04 |
+
+## Pages that use the API
+
+Wired to the backend: `/login`, `/register`, `/forgot-password`, `/AddMoney`, `/Withdraw`, `/Request`, `/Activity/[id]`, `/Notifications`, `/Profile/Details`, `/Security/Password`, `/Help`, `/admin` (admin role only), plus sign-out on `/Profile`. `/terms` and `/privacy` are drafts that need legal review.
+
+Still using sample data (not yet connected): Home, the Activity list, Transaction (send), Cards, Statements, and the Security toggles. `tokenizeCard()` in `src/lib/cards.ts` is a development placeholder: swap in your payment provider's SDK before going live.
 
 ## How the non-functional requirements are met
 

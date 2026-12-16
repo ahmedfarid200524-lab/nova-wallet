@@ -28,7 +28,7 @@ export const OTP = {
   maxAttempts: 5,
   resendCooldownMs: 30_000,
   /** Codes a user may request per hour, per purpose. Transfers need one code each. */
-  maxPerHour: { signup: 5, login: 8, transfer: 40 } as const,
+  maxPerHour: { signup: 5, login: 8, transfer: 40, reset: 5 } as const,
 };
 
 /** A transfer waiting for its OTP is abandoned after this long. */

@@ -12,7 +12,7 @@ import { getOtpSender } from "../providers";
  * Codes are 6 digits, expire after 5 minutes, allow 5 attempts, and only a
  * keyed hash is stored, so a database leak doesn't expose live codes.
  */
-export type OtpPurpose = "signup" | "login" | "transfer";
+export type OtpPurpose = "signup" | "login" | "transfer" | "reset";
 
 export type OtpRow = {
   id: string;

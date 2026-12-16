@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import React from 'react'
 
 type Transaction = {
@@ -152,10 +153,10 @@ const contacts: Contact[] = [
 ]
 
 const quickActions = [
-  { label: 'Send', icon: <SendIcon /> },
-  { label: 'Request', icon: <RequestIcon /> },
-  { label: 'Top up', icon: <PlusIcon /> },
-  { label: 'Scan to pay', icon: <ScanIcon /> },
+  { label: 'Send', href: '/Transaction', icon: <SendIcon /> },
+  { label: 'Request', href: '/Request', icon: <RequestIcon /> },
+  { label: 'Top up', href: '/AddMoney', icon: <PlusIcon /> },
+  { label: 'Scan to pay', href: '/Request', icon: <ScanIcon /> },
 ]
 
 const formatAmount = (amount: number) => {
@@ -188,13 +189,14 @@ const Home = () => {
             />
           </div>
 
-          <button
+          <Link
+            href="/Notifications"
             aria-label="Notifications"
             className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm"
           >
             <BellIcon />
             <span className="absolute right-3 top-3 h-2 w-2 rounded-full bg-red-500" />
-          </button>
+          </Link>
 
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-emerald-400 text-sm font-bold">
             A
@@ -248,13 +250,14 @@ const Home = () => {
 
             <div className="mt-6 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
               {quickActions.map((action) => (
-                <button
+                <Link
                   key={action.label}
+                  href={action.href}
                   className="flex items-center justify-center gap-2 rounded-2xl bg-white/15 px-5 py-3 text-sm font-semibold backdrop-blur transition hover:bg-white/25"
                 >
                   {action.icon}
                   {action.label}
-                </button>
+                </Link>
               ))}
             </div>
           </section>
@@ -263,9 +266,9 @@ const Home = () => {
           <section className="rounded-[28px] bg-white p-4 shadow-sm sm:p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-bold">Recent transactions</h2>
-              <a href="#" className="text-sm font-semibold text-indigo-700">
+              <Link href="/Activity" className="text-sm font-semibold text-indigo-700">
                 View all
-              </a>
+              </Link>
             </div>
 
             <div className="overflow-x-auto">
@@ -351,9 +354,9 @@ const Home = () => {
           <section className="rounded-[28px] bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold">Send again</h2>
-              <a href="#" className="text-sm font-semibold text-indigo-700">
+              <Link href="/Transaction" className="text-sm font-semibold text-indigo-700">
                 New
-              </a>
+              </Link>
             </div>
 
             <div className="flex flex-wrap justify-between gap-x-2 gap-y-4">

@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import Navbar from "./navbar";
 
-const HIDDEN_ROUTES = ["/login", "/register"];
+const HIDDEN_ROUTES = ["/login", "/register", "/forgot-password", "/terms", "/privacy"];
 
 export default function NavbarWrapper() {
   const pathname = usePathname();

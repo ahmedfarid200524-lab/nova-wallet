@@ -56,6 +56,14 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+export const forgotPasswordSchema = z.object({ identifier: z.string().trim().min(3).max(120) });
+
+export const resetPasswordSchema = z.object({
+  challengeId: z.string().min(5).max(80),
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code."),
+  newPassword: passwordField,
+});
+
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(128),
   newPassword: passwordField,

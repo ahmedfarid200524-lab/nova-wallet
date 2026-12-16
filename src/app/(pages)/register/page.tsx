@@ -3,6 +3,9 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import OtpStep, { type Challenge } from "@/_components/ui/OtpStep";
+import { api, ApiClientError } from "@/lib/api";
+import { tokenizeCard } from "@/lib/cards";
 
 const GRADIENT =
   "bg-[#0F1850] bg-[radial-gradient(circle_at_95%_0%,rgba(138,92,255,0.9),transparent_55%),radial-gradient(circle_at_0%_100%,rgba(61,90,254,0.8),transparent_60%)]";
@@ -105,6 +108,8 @@ const Register = () => {
   const [cvv, setCvv] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
 
   /* ---------- step 1 validation ---------- */
   const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -168,11 +173,22 @@ const Register = () => {
     }
 
     setSubmitting(true);
+    setFormError("");
     try {
-      // TODO: call your register API with step 1 + 2 data (never send raw card data to your own server)
-      // TODO: tokenize the card with your payment provider (Stripe, Paymob, etc.) and send only the token
-      console.log({ name, email, password, phone: phoneDigits, nationalId: idDigits });
-      // router.push("/dashboard");
+      const card = await tokenizeCard({ number: cardNumber, expiry, holder: cardName.trim() });
+      const r = await api<Challenge>("/auth/register", {
+        body: { name: name.trim(), email: email.trim(), phone: phoneDigits, password, nationalId: idDigits, card },
+      });
+      setChallenge(r);
+    } catch (err) {
+      if (err instanceof ApiClientError && Object.keys(err.fields).length) {
+        const f = err.fields;
+        setFormError(Object.values(f).join(" "));
+        if (f.name || f.email || f.password) setStep(1);
+        else if (f.phone || f.nationalId) setStep(2);
+      } else {
+        setFormError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -222,6 +238,16 @@ const Register = () => {
           <p className="mt-2 text-gray-600">{sub}</p>
         </div>
 
+        {challenge ? (
+          <div className="mt-5">
+            <OtpStep
+              challenge={challenge}
+              verifyPath="/auth/register/verify"
+              onChallenge={setChallenge}
+              onDone={() => { router.replace("/"); router.refresh(); }}
+            />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="mt-5 flex flex-1 flex-col">
           <div className="flex flex-col gap-4">
             {/* ================= STEP 1 ================= */}
@@ -411,6 +437,7 @@ const Register = () => {
 
           {/* Footer */}
           <div className="mt-auto pt-8">
+            {formError && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">{formError}</p>}
             <button
               type="submit"
               disabled={!canContinue || submitting}
@@ -435,6 +462,7 @@ const Register = () => {
             </p>
           </div>
         </form>
+        )}
       </section>
     </div>
   );

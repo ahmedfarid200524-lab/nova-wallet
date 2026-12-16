@@ -217,4 +217,27 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 `,
   },
+  {
+    version: 2,
+    name: "otp_reset_purpose",
+    // SQLite can't alter a CHECK constraint, so rebuild the table.
+    sql: /* sql */ `
+CREATE TABLE otps_new (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose      TEXT NOT NULL CHECK (purpose IN ('signup','login','transfer','reset')),
+  context      TEXT,
+  code_hash    TEXT NOT NULL,
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  expires_at   TEXT NOT NULL,
+  consumed_at  TEXT,
+  created_at   TEXT NOT NULL
+);
+INSERT INTO otps_new SELECT id, user_id, purpose, context, code_hash, attempts, max_attempts, expires_at, consumed_at, created_at FROM otps;
+DROP TABLE otps;
+ALTER TABLE otps_new RENAME TO otps;
+CREATE INDEX ix_otps_lookup ON otps(user_id, purpose, context, created_at DESC);
+`,
+  },
 ];

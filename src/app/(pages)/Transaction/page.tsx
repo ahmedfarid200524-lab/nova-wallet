@@ -348,7 +348,7 @@ const Transaction = () => {
                   </p>
                   {overBalance && (
                     <p role="alert" className="mt-2 text-[13px] font-bold text-[#B3263F]">
-                      That's more than your available balance.
+                      That&apos;s more than your available balance.
                     </p>
                   )}
                 </div>

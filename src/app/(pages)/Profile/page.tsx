@@ -8,6 +8,7 @@ import { faLock } from '@fortawesome/free-solid-svg-icons';
 import { faCircleInfo } from '@fortawesome/free-solid-svg-icons';
 import { faRightToBracket } from '@fortawesome/free-solid-svg-icons';
 import Link from 'next/link';
+import SignOutButton from '@/_components/ui/SignOutButton';
 
 
 const Profile = () => {
@@ -26,7 +27,7 @@ const Profile = () => {
 
        <div className='bg-white rounded-3xl w-full p-5 flex flex-col gap-2.5'>
 
-        <div className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
+        <Link href='/Profile/Details' className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
           <div className='flex  gap-2.5 '> 
          <div className="w-12 h-12 rounded-xl bg-blue-200 flex justify-center items-center text-blue-700">
   <FontAwesomeIcon icon={faUser} />
@@ -41,11 +42,11 @@ const Profile = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
         
           
 
-           <div className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
+           <Link href='/Security' className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
           <div className='flex  gap-2.5 '> 
          <div className="w-12 h-12 rounded-xl bg-green-200 flex justify-center items-center text-green-700">
   <FontAwesomeIcon icon={faShield} />
@@ -60,10 +61,10 @@ const Profile = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
 
 
-           <div className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
+           <Link href='/Notifications' className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
           <div className='flex  gap-2.5 '> 
          <div className="w-12 h-12 rounded-xl bg-orange-200 flex justify-center items-center text-orange-700">
  <FontAwesomeIcon icon={faBell} />
@@ -78,10 +79,10 @@ const Profile = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
 
 
-           <div className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
+           <Link href='/privacy' className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
           <div className='flex  gap-2.5 '> 
          <div className="w-12 h-12 rounded-xl bg-purple-200 flex justify-center items-center text-purple-700">
   <FontAwesomeIcon icon={faLock} />
@@ -96,10 +97,10 @@ const Profile = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
 
 
-           <div className=' flex justify-between gap-2.5 items-center  '>
+           <Link href='/Help' className=' flex justify-between gap-2.5 items-center  '>
           <div className='flex  gap-2.5 '> 
          <div className="w-12 h-12 rounded-xl bg-gray-200 flex justify-center items-center text-gray-700">
   <FontAwesomeIcon icon={faCircleInfo} />
@@ -114,14 +115,14 @@ const Profile = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
 
 
       </div>
 
 
          <div className='bg-white rounded-3xl w-full p-5 flex justify-center mt-5 cursor-pointer '>
-            <Link href='/login'><button className='border-none bg-transparent text-red-600   '><FontAwesomeIcon icon={faRightToBracket} /> Sign-out</button></Link>
+            <SignOutButton className='border-none bg-transparent text-red-600'><FontAwesomeIcon icon={faRightToBracket} /> Sign-out</SignOutButton>
           
          </div>
     </div>

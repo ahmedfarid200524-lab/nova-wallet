@@ -1,3 +1,5 @@
+"use client";
+
 import React, { useMemo, useState } from "react";
 
 /* NOVA "Send and request" page. Tailwind CSS v3+.
@@ -32,6 +34,8 @@ const Icon = ({ name, className = "h-5 w-5" }: { name: IconName; className?: str
     <path d={paths[name]} />
   </svg>
 );
+
+const NAV_HREF: Record<string, string> = {"Home": "/", "Activity": "/Activity", "Send and request": "/Transaction", "Cards": "/Cards", "Statements": "/Statements", "Profile": "/Profile", "Security": "/Security"};
 
 type NavItem = { label: string; icon: IconName; active?: boolean };
 
@@ -127,7 +131,7 @@ const Transaction = () => {
             {sideItems.map((item) => (
               <a
                 key={item.label}
-                href="#"
+                href={NAV_HREF[item.label]}
                 aria-current={item.active ? "page" : undefined}
                 onClick={() => setMenuOpen(false)}
                 className={`flex h-12 items-center gap-3 rounded-2xl px-3.5 text-[15px] font-bold ${
@@ -153,7 +157,7 @@ const Transaction = () => {
         {sideItems.map((item) => (
           <a
             key={item.label}
-            href="#"
+            href={NAV_HREF[item.label]}
             aria-current={item.active ? "page" : undefined}
             className={`flex h-12 items-center gap-3 rounded-2xl px-3.5 text-[15px] font-bold transition-colors ${
               item.active ? "bg-white/15 text-white" : "text-[#B6BCE0] hover:bg-white/10"
@@ -319,7 +323,7 @@ const Transaction = () => {
                   {overBalance && (
                     <p role="alert" className="mt-2 flex items-center gap-1.5 text-[13px] font-bold text-[#B3263F]">
                       <Icon name="alert" className="h-4 w-4" />
-                      That's more than your available balance.
+                      That&apos;s more than your available balance.
                     </p>
                   )}
                 </div>

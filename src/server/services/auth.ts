@@ -319,3 +319,56 @@ export async function changePassword(
   // Anyone else signed in with the old password is signed out.
   destroyOtherSessions(user.id, sessionId);
 }
+
+/* ----------------------------------------------------------------------------
+ * Forgot / reset password. Always answers the same way whether or not the
+ * account exists, so it can't be used to discover who has an account.
+ * ------------------------------------------------------------------------- */
+
+export async function forgotPassword(identifier: string) {
+  hit(`forgot:${identifier.trim().toLowerCase()}`, 5, T.HOUR);
+  const user = findUserForLogin(identifier);
+  let challengeId = randomId("otp"); // looks real for unknown accounts, but matches nothing
+  let code: string | undefined;
+  let expiresAt = addMs(5 * T.MIN);
+  if (user && user.status === "active") {
+    try {
+      const otp = await issueOtp({ userId: user.id, phone: user.phone, purpose: "reset" });
+      challengeId = otp.id;
+      code = otp.code;
+      expiresAt = otp.expiresAt;
+    } catch (e) {
+      // Cooldown / hourly cap: answer identically instead of revealing the account exists.
+      if (!(e instanceof ApiError)) throw e;
+    }
+  }
+  return { challengeId, expiresAt, code };
+}
+
+export async function resetPassword(
+  actor: Actor,
+  args: { challengeId: string; code: string; newPassword: string },
+) {
+  const hash = await hashPassword(args.newPassword);
+  const res = tx((d) => {
+    const chk = checkOtp(d, { purpose: "reset", code: args.code, otpId: args.challengeId });
+    if (!chk.ok) return chk;
+    const user = d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
+    if (!user || user.status !== "active") return { ok: false as const, reason: "not_found" as const };
+
+    const now = nowIso();
+    d.prepare(
+      `UPDATE users SET password_hash = ?, password_changed_at = ?, failed_login_count = 0, locked_until = NULL,
+         updated_at = ? WHERE id = ?`,
+    ).run(hash, now, now, user.id);
+    d.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id); // sign out everywhere
+    audit(d, { ...actor, userId: user.id, role: user.role }, "auth.password_reset", { type: "user", id: user.id });
+    notify(d, user.id, {
+      type: "security",
+      title: "Password reset",
+      message: "Your password was reset and you were signed out everywhere. If this wasn't you, contact support.",
+    });
+    return { ok: true as const };
+  });
+  if (!res.ok) throw otpError(res);
+}

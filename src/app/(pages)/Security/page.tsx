@@ -1,4 +1,5 @@
 import React from 'react'
+import Link from 'next/link'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faChevronRight } from '@fortawesome/free-solid-svg-icons';
 import { faUser } from '@fortawesome/free-solid-svg-icons';
@@ -29,7 +30,7 @@ const Security = () => {
 
        <div className='bg-white rounded-3xl w-full p-5 flex flex-col gap-2.5'>
 
-        <div className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
+        <Link href='/Security/Password' className=' flex justify-between gap-2.5 items-center border-b-2 border-gray-200 pb-4'>
           <div className='flex  gap-2.5 items-center '> 
          <div className="w-12 h-12 rounded-xl bg-blue-200 flex justify-center items-center text-blue-700">
   <FontAwesomeIcon icon={faLock} />
@@ -44,7 +45,7 @@ const Security = () => {
           <FontAwesomeIcon className='text-gray-300' icon={faChevronRight} />
         </div>
 
-        </div>
+        </Link>
         
           
 
