@@ -12,13 +12,13 @@ import type { TransactionRow } from "./types";
  */
 export const requestHash = (payload: unknown) => sha256(JSON.stringify(payload));
 
-export function findIdempotent(
+export async function findIdempotent(
   d: DB,
   userId: string,
   key: string,
   hash: string,
-): TransactionRow | null {
-  const row = d
+): Promise<TransactionRow | null> {
+  const row = await d
     .prepare(
       `SELECT k.request_hash, t.* FROM idempotency_keys k
        JOIN transactions t ON t.id = k.transaction_id
@@ -37,14 +37,14 @@ export function findIdempotent(
   return tx;
 }
 
-export function recordIdempotent(
+export async function recordIdempotent(
   d: DB,
   userId: string,
   key: string,
   hash: string,
   transactionId: string,
-): void {
-  d.prepare(
+): Promise<void> {
+  await d.prepare(
     `INSERT INTO idempotency_keys (user_id, key, request_hash, transaction_id, created_at) VALUES (?, ?, ?, ?, ?)`,
   ).run(userId, key, hash, transactionId, nowIso());
 }

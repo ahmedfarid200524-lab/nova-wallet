@@ -1,6 +1,6 @@
 # NOVA backend
 
-The backend lives inside the Next.js app: HTTP routes in `src/app/api/**`, all logic in `src/server/**`. One `npm run dev` runs both. Storage is SQLite (`better-sqlite3`), created automatically at `data/nova.db`.
+The backend lives inside the Next.js app: HTTP routes in `src/app/api/**`, all logic in `src/server/**`. One `npm run dev` runs both. Storage is PostgreSQL: Neon in production (`DATABASE_URL`), or an embedded Postgres (PGlite) in `data/pglite` for local development. The schema is applied automatically on first start.
 
 ## Run it
 
@@ -74,7 +74,7 @@ External systems in your context diagram are interfaces with simulated versions 
 | `BankingGateway` | your bank's payout API | IBAN ending `0000` is rejected |
 | `IdVerificationProvider` | eKYC vendor | national ID ending `0` is rejected |
 
-Also before production: set `APP_SECRET` and `DATA_ENCRYPTION_KEY`; put `data/` on persistent storage with backups (NFR-11); run a single server process (the rate limiter is in-memory, and SQLite suits one writer host; for several instances move to Postgres/Redis); serve over HTTPS.
+Also before production: set `APP_SECRET` and `DATA_ENCRYPTION_KEY`; set `DATABASE_URL` (Neon has point-in-time restore for backups, NFR-11); the rate limiter is still in-memory per server instance, so move it to Redis/Upstash before running many instances; serve over HTTPS.
 
 ## Not built
 

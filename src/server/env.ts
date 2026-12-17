@@ -52,24 +52,37 @@ function build() {
     throw new Error("DATA_ENCRYPTION_KEY must be 32 bytes, base64 encoded");
   }
 
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (isProd && !databaseUrl) {
+    throw new Error("Missing required environment variable DATABASE_URL");
+  }
+
   return {
     isProd,
     appSecret,
     encKey,
-    databasePath:
-      process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "nova.db"),
+    /** Postgres connection string (Neon). Required in production. */
+    databaseUrl: process.env.DATABASE_URL?.trim() || null,
+    /** Local development fallback when DATABASE_URL is not set: an embedded Postgres (PGlite). */
+    localDbDir: process.env.LOCAL_DB_DIR ?? path.join(process.cwd(), "data", "pglite"),
     timezone: process.env.APP_TIMEZONE ?? "Africa/Cairo",
     currency: "EGP" as const,
     sessionTtlDays: int("SESSION_TTL_DAYS", 7),
-    /** Echo OTP codes in API responses. Ignored (forced off) in production. */
-    otpDevEcho: !isProd && bool("OTP_DEV_ECHO", true),
+    /**
+     * DEMO_MODE=true lets a deployment run with simulated SMS, card and bank
+     * providers and show login codes on screen. Nothing real is charged or sent.
+     * It must never be on for a deployment that holds real customers' money.
+     */
+    demoMode: bool("DEMO_MODE", false),
+    /** Echo OTP codes in API responses: development, or demo mode only. */
+    otpDevEcho: (!isProd && bool("OTP_DEV_ECHO", true)) || bool("DEMO_MODE", false),
     /** Extra browser origins allowed to call the API (comma separated). */
     allowedOrigins: (process.env.ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
-    /** Simulated external providers are never allowed in production. */
-    simulateProviders: !isProd,
+    /** Simulated external providers are refused in production unless DEMO_MODE is on. */
+    simulateProviders: !isProd || bool("DEMO_MODE", false),
   };
 }
 

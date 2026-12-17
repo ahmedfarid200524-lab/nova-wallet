@@ -4,5 +4,5 @@ import { markRead } from "@/server/services/notifications";
 
 export const POST = route("user", async ({ req, user }) => {
   const { ids } = await body(req, markReadSchema);
-  return json(markRead(user.id, ids));
+  return json(await markRead(user.id, ids));
 });

@@ -60,8 +60,8 @@ export async function register(
   const now = nowIso();
 
   try {
-    tx((d) => {
-      const clash = d
+    await tx(async (d) => {
+      const clash = await d
         .prepare(
           `SELECT 1 FROM users WHERE status <> 'pending' AND (email = ? OR phone = ? OR national_id_hash = ?) LIMIT 1`,
         )
@@ -71,8 +71,8 @@ export async function register(
         throw E.conflict("already_registered", "These details are already registered.");
       }
       // An unverified earlier attempt doesn't own the email/phone: replace it.
-      d.prepare(`DELETE FROM users WHERE status = 'pending' AND (email = ? OR phone = ?)`).run(email, phone);
-      d.prepare(
+      await d.prepare(`DELETE FROM users WHERE status = 'pending' AND (email = ? OR phone = ?)`).run(email, phone);
+      await d.prepare(
         `INSERT INTO users (id, role, status, name, email, phone, password_hash, password_changed_at,
            national_id_enc, national_id_hash, national_id_last4, identity_status, pending_card_json, created_at, updated_at)
          VALUES (?, 'customer', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
@@ -90,7 +90,7 @@ export async function register(
         now,
         now,
       );
-      audit(d, { ...actor, userId: userId, role: "customer" }, "auth.register_started", {
+      await audit(d, { ...actor, userId: userId, role: "customer" }, "auth.register_started", {
         type: "user",
         id: userId,
       });
@@ -114,21 +114,21 @@ export async function register(
 export async function verifyRegistration(actor: Actor, args: { challengeId: string; code: string }) {
   let activated: UserRow;
   try {
-    const res = tx((d) => {
-      const chk = checkOtp(d, { purpose: "signup", code: args.code, otpId: args.challengeId });
+    const res = await tx(async (d) => {
+      const chk = await checkOtp(d, { purpose: "signup", code: args.code, otpId: args.challengeId });
       if (!chk.ok) return chk;
 
-      const user = d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
+      const user = await d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
       if (!user || user.status !== "pending") return { ok: false as const, reason: "not_found" as const };
 
       const now = nowIso();
-      d.prepare(
+      await d.prepare(
         `UPDATE users SET status = 'active', phone_verified_at = ?, pending_card_json = NULL, updated_at = ? WHERE id = ?`,
       ).run(now, now, user.id);
 
       // FR-04: a wallet is created automatically for every registered user.
-      const walletId = newWalletId(d);
-      d.prepare(`INSERT INTO wallets (id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?)`).run(
+      const walletId = await newWalletId(d);
+      await d.prepare(`INSERT INTO wallets (id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?)`).run(
         walletId,
         user.id,
         now,
@@ -137,18 +137,18 @@ export async function verifyRegistration(actor: Actor, args: { challengeId: stri
 
       if (user.pending_card_json) {
         const c = JSON.parse(user.pending_card_json) as CardToken;
-        d.prepare(
+        await d.prepare(
           `INSERT INTO cards (id, user_id, token, brand, last4, exp_month, exp_year, holder_name, is_default, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
         ).run(randomId("card"), user.id, c.token, c.brand, c.last4, c.expMonth, c.expYear, c.holderName, now);
       }
 
-      notify(d, user.id, {
+      await notify(d, user.id, {
         type: "account",
         title: "Welcome to NOVA",
         message: "Your account and wallet are ready.",
       });
-      audit(d, { ...actor, userId: user.id, role: "customer" }, "auth.register", { type: "user", id: user.id });
+      await audit(d, { ...actor, userId: user.id, role: "customer" }, "auth.register", { type: "user", id: user.id });
       return { ok: true as const, user: { ...user, status: "active" as const } };
     });
     if (!res.ok) throw otpError(res);
@@ -168,8 +168,8 @@ export async function verifyRegistration(actor: Actor, args: { challengeId: stri
     console.error("Identity verification failed after sign-up", e);
   }
 
-  const user = db().prepare("SELECT * FROM users WHERE id = ?").get(activated.id) as UserRow;
-  return { user, wallet: getWalletByUser(user.id)! };
+  const user = await db().prepare("SELECT * FROM users WHERE id = ?").get(activated.id) as UserRow;
+  return { user, wallet: (await getWalletByUser(user.id))! };
 }
 
 /* ----------------------------------------------------------------------------
@@ -186,7 +186,7 @@ export async function login(
   userAgent: string | null,
   input: { identifier: string; password: string },
 ): Promise<LoginResult> {
-  const user = findUserForLogin(input.identifier);
+  const user = await findUserForLogin(input.identifier);
 
   if (!user) {
     await burnPasswordCheck(input.password); // same cost as a real check
@@ -200,15 +200,15 @@ export async function login(
 
   const ok = await verifyPassword(input.password, user.password_hash);
   if (!ok) {
-    tx((d) => {
+    await tx(async (d) => {
       const fails = user.failed_login_count + 1;
       const lock = fails >= LOGIN.maxFailures;
-      d.prepare("UPDATE users SET failed_login_count = ?, locked_until = ? WHERE id = ?").run(
+      await d.prepare("UPDATE users SET failed_login_count = ?, locked_until = ? WHERE id = ?").run(
         lock ? 0 : fails,
         lock ? addMs(LOGIN.lockMs) : null,
         user.id,
       );
-      audit(d, { ...actor, userId: user.id, role: user.role }, "auth.login_failed", { type: "user", id: user.id }, {
+      await audit(d, { ...actor, userId: user.id, role: user.role }, "auth.login_failed", { type: "user", id: user.id }, {
         locked: lock,
       });
     });
@@ -219,7 +219,7 @@ export async function login(
     throw new ApiError(403, "account_suspended", "Your account is suspended. Please contact support.");
   }
   if (user.failed_login_count > 0 || user.locked_until) {
-    db().prepare("UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?").run(user.id);
+    await db().prepare("UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?").run(user.id);
   }
 
   if (user.two_factor_enabled === 1) {
@@ -240,16 +240,16 @@ export async function verifyLogin(
   userAgent: string | null,
   args: { challengeId: string; code: string },
 ) {
-  const res = tx((d) => {
-    const chk = checkOtp(d, { purpose: "login", code: args.code, otpId: args.challengeId });
+  const res = await tx(async (d) => {
+    const chk = await checkOtp(d, { purpose: "login", code: args.code, otpId: args.challengeId });
     if (!chk.ok) return chk;
-    const user = d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
+    const user = await d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
     if (!user) return { ok: false as const, reason: "not_found" as const };
     return { ok: true as const, user, otp: chk.otp as OtpRow };
   });
   if (!res.ok) {
     if (res.reason === "invalid") {
-      audit(db(), { ...actor, userId: null, role: null }, "auth.otp_failed", { type: "otp", id: args.challengeId });
+      await audit(db(), { ...actor, userId: null, role: null }, "auth.otp_failed", { type: "otp", id: args.challengeId });
     }
     throw otpError(res);
   }
@@ -260,19 +260,19 @@ export async function verifyLogin(
   return finishLogin(actor, res.user, userAgent);
 }
 
-function finishLogin(actor: Actor, user: UserRow, userAgent: string | null): LoginResult {
-  const s = createSession(user.id, actor.ip, userAgent);
-  audit(db(), { ...actor, userId: user.id, role: user.role }, "auth.login", { type: "user", id: user.id });
+async function finishLogin(actor: Actor, user: UserRow, userAgent: string | null): Promise<LoginResult> {
+  const s = await createSession(user.id, actor.ip, userAgent);
+  await audit(db(), { ...actor, userId: user.id, role: user.role }, "auth.login", { type: "user", id: user.id });
   return { kind: "session", token: s.token, maxAgeSec: s.maxAgeSec, user };
 }
 
 /** Re-send a sign-up or login code. Returns a fresh challenge id. */
 export async function resendChallenge(challengeId: string) {
-  const row = db().prepare("SELECT * FROM otps WHERE id = ?").get(challengeId) as OtpRow | undefined;
+  const row = await db().prepare("SELECT * FROM otps WHERE id = ?").get(challengeId) as OtpRow | undefined;
   if (!row || (row.purpose !== "signup" && row.purpose !== "login") || row.consumed_at) {
     throw E.unprocessable("otp_not_found", "This verification is no longer valid. Please start again.");
   }
-  const user = db().prepare("SELECT * FROM users WHERE id = ?").get(row.user_id) as UserRow | undefined;
+  const user = await db().prepare("SELECT * FROM users WHERE id = ?").get(row.user_id) as UserRow | undefined;
   if (!user) throw E.unprocessable("otp_not_found", "This verification is no longer valid. Please start again.");
   if (row.purpose === "signup" ? user.status !== "pending" : user.status !== "active") {
     throw E.unprocessable("otp_not_found", "This verification is no longer valid. Please start again.");
@@ -281,9 +281,9 @@ export async function resendChallenge(challengeId: string) {
   return { challengeId: otp.id, code: otp.code, expiresAt: otp.expiresAt, phoneHint: maskPhone(user.phone) };
 }
 
-export function logout(actor: Actor, token: string | undefined) {
-  if (token) destroySessionByToken(token);
-  if (actor.userId) audit(db(), actor, "auth.logout", { type: "user", id: actor.userId });
+export async function logout(actor: Actor, token: string | undefined) {
+  if (token) await destroySessionByToken(token);
+  if (actor.userId) await audit(db(), actor, "auth.logout", { type: "user", id: actor.userId });
 }
 
 /* ----------------------------------------------------------------------------
@@ -301,23 +301,23 @@ export async function changePassword(
     throw E.unprocessable("password_reused", "Choose a password different from your current one.");
   }
   const hash = await hashPassword(args.newPassword);
-  tx((d) => {
+  await tx(async (d) => {
     const now = nowIso();
-    d.prepare("UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?").run(
+    await d.prepare("UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?").run(
       hash,
       now,
       now,
       user.id,
     );
-    audit(d, actor, "auth.password_change", { type: "user", id: user.id });
-    notify(d, user.id, {
+    await audit(d, actor, "auth.password_change", { type: "user", id: user.id });
+    await notify(d, user.id, {
       type: "security",
       title: "Password changed",
       message: "Your password was changed. If this wasn't you, contact support right away.",
     });
   });
   // Anyone else signed in with the old password is signed out.
-  destroyOtherSessions(user.id, sessionId);
+  await destroyOtherSessions(user.id, sessionId);
 }
 
 /* ----------------------------------------------------------------------------
@@ -327,7 +327,7 @@ export async function changePassword(
 
 export async function forgotPassword(identifier: string) {
   hit(`forgot:${identifier.trim().toLowerCase()}`, 5, T.HOUR);
-  const user = findUserForLogin(identifier);
+  const user = await findUserForLogin(identifier);
   let challengeId = randomId("otp"); // looks real for unknown accounts, but matches nothing
   let code: string | undefined;
   let expiresAt = addMs(5 * T.MIN);
@@ -350,20 +350,20 @@ export async function resetPassword(
   args: { challengeId: string; code: string; newPassword: string },
 ) {
   const hash = await hashPassword(args.newPassword);
-  const res = tx((d) => {
-    const chk = checkOtp(d, { purpose: "reset", code: args.code, otpId: args.challengeId });
+  const res = await tx(async (d) => {
+    const chk = await checkOtp(d, { purpose: "reset", code: args.code, otpId: args.challengeId });
     if (!chk.ok) return chk;
-    const user = d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
+    const user = await d.prepare("SELECT * FROM users WHERE id = ?").get(chk.otp.user_id) as UserRow | undefined;
     if (!user || user.status !== "active") return { ok: false as const, reason: "not_found" as const };
 
     const now = nowIso();
-    d.prepare(
+    await d.prepare(
       `UPDATE users SET password_hash = ?, password_changed_at = ?, failed_login_count = 0, locked_until = NULL,
          updated_at = ? WHERE id = ?`,
     ).run(hash, now, now, user.id);
-    d.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id); // sign out everywhere
-    audit(d, { ...actor, userId: user.id, role: user.role }, "auth.password_reset", { type: "user", id: user.id });
-    notify(d, user.id, {
+    await d.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id); // sign out everywhere
+    await audit(d, { ...actor, userId: user.id, role: user.role }, "auth.password_reset", { type: "user", id: user.id });
+    await notify(d, user.id, {
       type: "security",
       title: "Password reset",
       message: "Your password was reset and you were signed out everywhere. If this wasn't you, contact support.",

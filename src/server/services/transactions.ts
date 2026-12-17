@@ -22,8 +22,8 @@ export const TX_SELECT = `
   LEFT JOIN wallets rw ON rw.id = t.recipient_wallet_id
   LEFT JOIN users ru ON ru.id = rw.user_id`;
 
-export function getJoinedTx(d: DB, id: string): JoinedTx | undefined {
-  return d.prepare(`${TX_SELECT} WHERE t.id = ?`).get(id) as JoinedTx | undefined;
+export async function getJoinedTx(d: DB, id: string): Promise<JoinedTx | undefined> {
+  return await d.prepare(`${TX_SELECT} WHERE t.id = ?`).get(id) as JoinedTx | undefined;
 }
 
 const METHOD_LABEL = { wallet: "NOVA transfer", card: "Card", bank: "Bank transfer" } as const;
@@ -82,8 +82,8 @@ export function adminTxView(r: JoinedTx) {
 }
 
 /** A transfer whose OTP was never entered is abandoned after a while. */
-export function expireStalePending(d: DB, walletId: string): void {
-  d.prepare(
+export async function expireStalePending(d: DB, walletId: string): Promise<void> {
+  await d.prepare(
     `UPDATE transactions SET status = 'failed', failure_reason = 'expired', updated_at = ?
      WHERE sender_wallet_id = ? AND type = 'transfer' AND status = 'pending' AND created_at < ?`,
   ).run(new Date().toISOString(), walletId, addMs(-PENDING_TRANSFER_TTL_MS));
@@ -121,9 +121,9 @@ export type HistoryFilters = {
   cursor?: string;
 };
 
-export function listTransactions(walletId: string, f: HistoryFilters) {
+export async function listTransactions(walletId: string, f: HistoryFilters) {
   const d = db();
-  expireStalePending(d, walletId);
+  await expireStalePending(d, walletId);
 
   const p: Record<string, unknown> = { w: walletId, lim: f.limit + 1 };
   const where: string[] = [];
@@ -140,8 +140,8 @@ export function listTransactions(walletId: string, f: HistoryFilters) {
     p.q = `%${f.q.trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
     p.qExact = f.q.trim();
     where.push(
-      `(su.name LIKE @q ESCAPE '\\' OR ru.name LIKE @q ESCAPE '\\' OR t.counterparty_name LIKE @q ESCAPE '\\'
-        OR t.note LIKE @q ESCAPE '\\' OR t.id = @qExact)`,
+      `(su.name ILIKE @q ESCAPE '\\' OR ru.name ILIKE @q ESCAPE '\\' OR t.counterparty_name ILIKE @q ESCAPE '\\'
+        OR t.note ILIKE @q ESCAPE '\\' OR t.id = @qExact)`,
     );
   }
   const cur = decodeCursor(f.cursor);
@@ -151,7 +151,7 @@ export function listTransactions(walletId: string, f: HistoryFilters) {
     p.cId = cur.id;
   }
 
-  const rows = d
+  const rows = await d
     .prepare(`${TX_SELECT} WHERE ${where.join(" AND ")} ORDER BY t.created_at DESC, t.id DESC LIMIT @lim`)
     .all(p) as JoinedTx[];
 
@@ -159,10 +159,10 @@ export function listTransactions(walletId: string, f: HistoryFilters) {
   return pageResult(views, f.limit);
 }
 
-export function getTransactionForUser(walletId: string, id: string) {
+export async function getTransactionForUser(walletId: string, id: string) {
   const d = db();
-  expireStalePending(d, walletId);
-  const r = getJoinedTx(d, id);
+  await expireStalePending(d, walletId);
+  const r = await getJoinedTx(d, id);
   const visible =
     r &&
     (r.sender_wallet_id === walletId ||
@@ -173,8 +173,8 @@ export function getTransactionForUser(walletId: string, id: string) {
 }
 
 /** People the user has sent money to before (powers the "recent contacts" row). */
-export function recentContacts(walletId: string, limit = 8) {
-  const rows = db()
+export async function recentContacts(walletId: string, limit = 8) {
+  const rows = await db()
     .prepare(
       `SELECT w.id AS wallet_id, u.name, u.handle, u.phone, MAX(t.created_at) AS last_at
        FROM transactions t
@@ -182,7 +182,7 @@ export function recentContacts(walletId: string, limit = 8) {
        JOIN users u ON u.id = w.user_id
        WHERE t.sender_wallet_id = ? AND t.type = 'transfer' AND t.status IN ('completed','reversed')
          AND u.status = 'active'
-       GROUP BY w.id ORDER BY last_at DESC LIMIT ?`,
+       GROUP BY w.id, u.name, u.handle, u.phone ORDER BY last_at DESC LIMIT ?`,
     )
     .all(walletId, limit) as {
     wallet_id: string;

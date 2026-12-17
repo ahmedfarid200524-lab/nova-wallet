@@ -22,12 +22,12 @@ export type NotificationType =
   | "complaint_update"
   | "account";
 
-export function notify(
+export async function notify(
   d: DB,
   userId: string,
   n: { type: NotificationType; title: string; message: string; data?: Record<string, unknown> },
-): void {
-  d.prepare(
+): Promise<void> {
+  await d.prepare(
     `INSERT INTO notifications (id, user_id, type, title, message, data_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -61,7 +61,7 @@ const view = (r: Row) => ({
   createdAt: r.created_at,
 });
 
-export function listNotifications(
+export async function listNotifications(
   userId: string,
   f: { unreadOnly?: boolean; limit: number; cursor?: string },
 ) {
@@ -73,30 +73,30 @@ export function listNotifications(
     where.push("(created_at < ? OR (created_at = ? AND id < ?))");
     args.push(cur.createdAt, cur.createdAt, cur.id);
   }
-  const rows = db()
+  const rows = await db()
     .prepare(
       `SELECT id, type, title, message, data_json, read_at, created_at FROM notifications
        WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
     )
     .all(...args, f.limit + 1) as Row[];
   const page = pageResult(rows.map(view), f.limit);
-  const unread = db()
+  const unread = await db()
     .prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL")
     .get(userId) as { n: number };
   return { ...page, unreadCount: unread.n };
 }
 
-export function markRead(userId: string, ids: string[] | "all"): { updated: number } {
+export async function markRead(userId: string, ids: string[] | "all"): Promise<{ updated: number }> {
   const now = nowIso();
   if (ids === "all") {
-    const r = db()
+    const r = await db()
       .prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL")
       .run(now, userId);
     return { updated: r.changes };
   }
   if (ids.length === 0) throw E.badRequest("No notification ids provided.");
   const marks = ids.map(() => "?").join(",");
-  const r = db()
+  const r = await db()
     .prepare(
       `UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id IN (${marks})`,
     )

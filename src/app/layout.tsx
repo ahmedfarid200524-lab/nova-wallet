@@ -28,7 +28,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
     <body className="min-h-screen flex">
   <NavbarWrapper />
-  <main className="flex-1">{children}</main>
+  <main className="flex-1">
+    {process.env.DEMO_MODE === "true" && (
+      <div role="note" className="bg-amber-300 px-4 py-1.5 text-center text-xs font-bold text-[#0B1030]">
+        Demo: no real money. Codes are shown on screen and cards are simulated.
+      </div>
+    )}
+    {children}
+  </main>
 </body>
     </html>
   );

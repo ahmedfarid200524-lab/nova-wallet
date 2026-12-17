@@ -9,4 +9,4 @@ const q = pageQuery.extend({
 });
 
 /** FR-18: find accounts by name, email, phone or wallet id. */
-export const GET = route("admin", ({ req }) => json(listUsers(query(req, q))));
+export const GET = route("admin", async ({ req }) => json(await listUsers(query(req, q))));

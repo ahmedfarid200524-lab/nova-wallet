@@ -1,11 +1,12 @@
 /**
  * End-to-end API check against a RUNNING dev server (OTP_DEV_ECHO must be on).
  *
- *   DATABASE_PATH=/some/scratch.db npx next dev -p 3100
- *   ADMIN_PASSWORD='Admin-passphrase-2026' DATABASE_PATH=/some/scratch.db npx tsx scripts/create-admin.ts "Root Admin" admin@nova.test 01099998888
+ *   LOCAL_DB_DIR=/some/scratch-dir npx next dev -p 3100        (embedded Postgres, no DATABASE_URL)
+ *   ADMIN_PASSWORD='Admin-passphrase-2026' LOCAL_DB_DIR=/some/scratch-dir npx tsx scripts/create-admin.ts "Root Admin" admin@nova.test 01099998888
  *   BASE=http://localhost:3100 npx tsx scripts/e2e.ts
  *
- * Use a throwaway database: it creates users and moves (fake) money.
+ * Stop the dev server before running create-admin (the embedded database allows one process).
+ * Use a throwaway database: it creates users and moves (fake) money. Never point it at Neon production.
  */
 const BASE = process.env.BASE ?? "http://localhost:3100";
 let passed = 0;
@@ -134,7 +135,7 @@ async function main() {
   check("0.001 / negative / 1e3 amounts rejected", (await Promise.all([0.001, -5, "1e3", 0].map((amount) => A.call("POST", "/api/wallet/add-money", { body: { amount, cardId: cards[0].id }, key: "bad-" + uid() })))).every((r) => r.status === 400));
   const decl = await A.post("/api/cards", { token: "tok_decline_" + uid(), brand: "Visa", last4: "0002", expMonth: 1, expYear: 2031, holderName: "ALEX MORGAN" });
   const dr = await A.call("POST", "/api/wallet/add-money", { body: { amount: 50, cardId: decl.body.data.id }, key: "d-" + uid() });
-  check("declined card => failed tx, balance unchanged", dr.body.data.transaction.status === "failed" && dr.body.data.balance === 1000, dr.body);
+  check("declined card => failed tx, balance unchanged", dr.body.data?.transaction?.status === "failed" && dr.body.data.balance === 1000, dr.body);
   const over = await A.call("POST", "/api/wallet/add-money", { body: { amount: 999999, cardId: cards[0].id }, key: "o-" + uid() });
   check("top-up over per-transaction limit blocked", over.status === 422 && over.body.error.code === "per_transaction_limit", over.body);
 

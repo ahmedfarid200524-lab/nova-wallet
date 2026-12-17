@@ -10,8 +10,8 @@ const q = z.object({
 });
 
 /** CSV download for a month (?month=2026-12) or a custom range (?from=2026-12-01&to=2026-12-15). */
-export const GET = route("user", ({ req, wallet }) => {
-  const { filename, csv } = statementCsv(wallet.id, query(req, q));
+export const GET = route("user", async ({ req, wallet }) => {
+  const { filename, csv } = await statementCsv(wallet.id, query(req, q));
   return new NextResponse("﻿" + csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

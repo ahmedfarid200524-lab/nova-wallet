@@ -10,30 +10,30 @@ import { audit } from "./audit";
 import { notify } from "./notifications";
 import type { Actor, UserRow, WalletRow } from "./types";
 
-export function getUserById(id: string): UserRow | undefined {
-  return db().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
+export async function getUserById(id: string): Promise<UserRow | undefined> {
+  return await db().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
 }
 
 /** Login accepts an email or a phone number (sequence diagram: "email or phone"). */
-export function findUserForLogin(identifier: string): UserRow | undefined {
+export async function findUserForLogin(identifier: string): Promise<UserRow | undefined> {
   const id = identifier.trim();
   const phone = normalizePhone(id);
-  return db()
+  return await db()
     .prepare(
       `SELECT * FROM users WHERE status <> 'pending' AND (email = ? ${phone ? "OR phone = ?" : ""}) LIMIT 1`,
     )
     .get(...(phone ? [normalizeEmail(id), phone] : [normalizeEmail(id)])) as UserRow | undefined;
 }
 
-export function getWalletByUser(userId: string): WalletRow | undefined {
-  return db().prepare("SELECT * FROM wallets WHERE user_id = ?").get(userId) as WalletRow | undefined;
+export async function getWalletByUser(userId: string): Promise<WalletRow | undefined> {
+  return await db().prepare("SELECT * FROM wallets WHERE user_id = ?").get(userId) as WalletRow | undefined;
 }
 
 /** Public wallet ids look like NW4821903377. */
-export function newWalletId(d: DB): string {
+export async function newWalletId(d: DB): Promise<string> {
   for (let i = 0; i < 10; i++) {
     const id = "NW" + crypto.randomInt(0, 10_000_000_000).toString().padStart(10, "0");
-    if (!d.prepare("SELECT 1 FROM wallets WHERE id = ?").get(id)) return id;
+    if (!await d.prepare("SELECT 1 FROM wallets WHERE id = ?").get(id)) return id;
   }
   throw new Error("Could not allocate a wallet id");
 }
@@ -95,25 +95,25 @@ export async function updateProfile(
   }
 
   try {
-    tx((d) => {
-      const fresh = d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
+    await tx(async (d) => {
+      const fresh = await d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
       const next = {
         name: patch.name?.trim() ?? fresh.name,
         email: patch.email !== undefined ? normalizeEmail(patch.email) : fresh.email,
         handle: patch.handle === undefined ? fresh.handle : patch.handle,
       };
-      d.prepare("UPDATE users SET name = ?, email = ?, handle = ?, updated_at = ? WHERE id = ?").run(
+      await d.prepare("UPDATE users SET name = ?, email = ?, handle = ?, updated_at = ? WHERE id = ?").run(
         next.name,
         next.email,
         next.handle,
         nowIso(),
         user.id,
       );
-      audit(d, actor, "profile.update", { type: "user", id: user.id }, {
+      await audit(d, actor, "profile.update", { type: "user", id: user.id }, {
         fields: Object.keys(patch).filter((k) => k !== "currentPassword"),
       });
       if (emailChanged) {
-        notify(d, user.id, {
+        await notify(d, user.id, {
           type: "security",
           title: "Email changed",
           message: "The email on your account was updated. If this wasn't you, contact support.",
@@ -126,7 +126,7 @@ export async function updateProfile(
     }
     throw e;
   }
-  return getUserById(user.id)!;
+  return (await getUserById(user.id))!;
 }
 
 export async function updateSecurity(
@@ -143,9 +143,9 @@ export async function updateSecurity(
   if (patch.twoFactorEnabled === false && user.two_factor_enabled === 1) {
     await requirePassword(user, patch.currentPassword);
   }
-  tx((d) => {
-    const f = d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
-    d.prepare(
+  await tx(async (d) => {
+    const f = await d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
+    await d.prepare(
       `UPDATE users SET two_factor_enabled = ?, biometric_enabled = ?, payment_alerts = ?, updated_at = ? WHERE id = ?`,
     ).run(
       patch.twoFactorEnabled === undefined ? f.two_factor_enabled : patch.twoFactorEnabled ? 1 : 0,
@@ -154,13 +154,13 @@ export async function updateSecurity(
       nowIso(),
       user.id,
     );
-    audit(d, actor, "security.update", { type: "user", id: user.id }, {
+    await audit(d, actor, "security.update", { type: "user", id: user.id }, {
       twoFactorEnabled: patch.twoFactorEnabled,
       biometricEnabled: patch.biometricEnabled,
       paymentAlerts: patch.paymentAlerts,
     });
     if (patch.twoFactorEnabled !== undefined && (patch.twoFactorEnabled ? 1 : 0) !== f.two_factor_enabled) {
-      notify(d, user.id, {
+      await notify(d, user.id, {
         type: "security",
         title: patch.twoFactorEnabled ? "Two-factor turned on" : "Two-factor turned off",
         message: patch.twoFactorEnabled
@@ -169,5 +169,5 @@ export async function updateSecurity(
       });
     }
   });
-  return getUserById(user.id)!;
+  return (await getUserById(user.id))!;
 }

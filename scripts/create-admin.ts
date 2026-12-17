@@ -25,24 +25,26 @@ async function main() {
   }
 
   const d = db();
-  if (d.prepare("SELECT 1 FROM users WHERE email = ? OR phone = ?").get(email, phone)) {
+  if (await d.prepare("SELECT 1 FROM users WHERE email = ? OR phone = ?").get(email, phone)) {
     throw new Error("A user with that email or phone already exists.");
   }
   const now = new Date().toISOString();
   const id = randomId("usr");
-  d.prepare(
+  await d.prepare(
     `INSERT INTO users (id, role, status, name, email, phone, password_hash, password_changed_at,
        phone_verified_at, verification_level, identity_status, created_at, updated_at)
      VALUES (?, 'admin', 'active', ?, ?, ?, ?, ?, ?, 'verified', 'approved', ?, ?)`,
   ).run(id, name.trim(), email, phone, await hashPassword(password), now, now, now, now);
-  d.prepare(
+  await d.prepare(
     `INSERT INTO audit_log (actor_user_id, actor_role, action, entity_type, entity_id, created_at)
      VALUES (NULL, NULL, 'admin.created_by_script', 'user', ?, ?)`,
   ).run(id, now);
   console.log(`Admin created: ${email} (${id})`);
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+main()
+  .then(() => process.exit(0)) // the connection pool would otherwise keep the process alive
+  .catch((e) => {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  });

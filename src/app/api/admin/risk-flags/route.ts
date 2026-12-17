@@ -6,4 +6,4 @@ import { listRiskFlags } from "@/server/services/admin";
 const q = pageQuery.extend({ status: z.enum(["open", "dismissed", "confirmed"]).optional() });
 
 /** FR-18: suspicious-activity queue (high-value and rapid-fire transfers). */
-export const GET = route("admin", ({ req }) => json(listRiskFlags(query(req, q))));
+export const GET = route("admin", async ({ req }) => json(await listRiskFlags(query(req, q))));

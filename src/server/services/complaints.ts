@@ -41,15 +41,15 @@ const view = (c: ComplaintRow) => ({
 
 /* FR-16 / FR-15: customer side ---------------------------------------------- */
 
-export function submitComplaint(
+export async function submitComplaint(
   actor: Actor,
   user: UserRow,
   wallet: WalletRow,
   a: { kind: "complaint" | "refund_request"; transactionId?: string; description: string },
 ) {
   const id = randomId("cmp");
-  tx((d) => {
-    const open = d
+  await tx(async (d) => {
+    const open = await d
       .prepare("SELECT COUNT(*) AS n FROM complaints WHERE user_id = ? AND status IN ('open','in_review')")
       .get(user.id) as { n: number };
     if (open.n >= COMPLAINT_MAX_OPEN_PER_USER) {
@@ -60,7 +60,7 @@ export function submitComplaint(
       throw E.validation({ transactionId: "Choose the transaction you want refunded." });
     }
     if (a.transactionId) {
-      const t = getJoinedTx(d, a.transactionId);
+      const t = await getJoinedTx(d, a.transactionId);
       // You can only raise a case about your own transactions.
       if (!t || (t.sender_wallet_id !== wallet.id && t.recipient_wallet_id !== wallet.id)) {
         throw E.notFound("Transaction not found.");
@@ -76,7 +76,7 @@ export function submitComplaint(
         if (Date.parse(t.created_at) < Date.now() - REFUND_POLICY.windowMs) {
           throw E.unprocessable("refund_window_closed", "The refund window for this transfer has closed.");
         }
-        const dup = d
+        const dup = await d
           .prepare(
             `SELECT 1 FROM complaints WHERE user_id = ? AND transaction_id = ? AND kind = 'refund_request' AND status IN ('open','in_review')`,
           )
@@ -86,29 +86,29 @@ export function submitComplaint(
     }
 
     const now = nowIso();
-    d.prepare(
+    await d.prepare(
       `INSERT INTO complaints (id, user_id, kind, transaction_id, description, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, user.id, a.kind, a.transactionId ?? null, a.description.trim(), now, now);
-    audit(d, actor, "complaint.submit", { type: "complaint", id }, { kind: a.kind, transactionId: a.transactionId });
+    await audit(d, actor, "complaint.submit", { type: "complaint", id }, { kind: a.kind, transactionId: a.transactionId });
   });
-  return getComplaint(id)!;
+  return (await getComplaint(id))!;
 }
 
-function getComplaint(id: string) {
-  const c = db()
+async function getComplaint(id: string) {
+  const c = await db()
     .prepare(`SELECT c.*, u.name AS user_name FROM complaints c JOIN users u ON u.id = c.user_id WHERE c.id = ?`)
     .get(id) as ComplaintRow | undefined;
   return c ? view(c) : undefined;
 }
 
-export function getComplaintForUser(userId: string, id: string) {
-  const c = getComplaint(id);
+export async function getComplaintForUser(userId: string, id: string) {
+  const c = await getComplaint(id);
   if (!c || c.userId !== userId) throw E.notFound("Request not found.");
   return c;
 }
 
-export function listComplaints(f: {
+export async function listComplaints(f: {
   userId?: string;
   status?: string;
   kind?: string;
@@ -125,7 +125,7 @@ export function listComplaints(f: {
     where.push("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
     args.push(cur.createdAt, cur.createdAt, cur.id);
   }
-  const rows = db()
+  const rows = await db()
     .prepare(
       `SELECT c.*, u.name AS user_name FROM complaints c JOIN users u ON u.id = c.user_id
        ${where.length ? "WHERE " + where.join(" AND ") : ""}
@@ -145,21 +145,21 @@ export function listComplaints(f: {
  *
  * Must run inside a `tx()`.
  */
-function reverseInTx(d: ReturnType<typeof db>, actor: Actor, transactionId: string, reason: string) {
-  const orig = getJoinedTx(d, transactionId);
+async function reverseInTx(d: ReturnType<typeof db>, actor: Actor, transactionId: string, reason: string) {
+  const orig = await getJoinedTx(d, transactionId);
   if (!orig || orig.type !== "transfer") throw E.notFound("Transfer not found.");
   if (orig.status === "reversed") throw E.conflict("already_reversed", "This transfer was already reversed.");
   if (orig.status !== "completed") {
     throw E.unprocessable("not_reversible", "Only completed transfers can be reversed.");
   }
-  const already = d
+  const already = await d
     .prepare(`SELECT 1 FROM transactions WHERE related_transaction_id = ? AND type = 'reversal'`)
     .get(orig.id);
   if (already) throw E.conflict("already_reversed", "This transfer was already reversed.");
 
   const id = randomId("txn");
   const now = nowIso();
-  d.prepare(
+  await d.prepare(
     `INSERT INTO transactions (id, type, status, amount_minor, sender_wallet_id, recipient_wallet_id, method,
        counterparty_name, note, related_transaction_id, created_by, created_at, updated_at, completed_at)
      VALUES (?, 'reversal', 'completed', ?, ?, ?, 'wallet', 'Refund', ?, ?, ?, ?, ?, ?)`,
@@ -175,19 +175,19 @@ function reverseInTx(d: ReturnType<typeof db>, actor: Actor, transactionId: stri
     now,
     now,
   );
-  if (debit(d, orig.recipient_wallet_id!, orig.amount_minor, id, now) === null) {
+  if (await debit(d, orig.recipient_wallet_id!, orig.amount_minor, id, now) === null) {
     throw new ApiError(
       422,
       "recipient_insufficient_funds",
       "The recipient no longer has enough balance to reverse this transfer.",
     );
   }
-  credit(d, orig.sender_wallet_id!, orig.amount_minor, id, now);
-  d.prepare(`UPDATE transactions SET status = 'reversed', updated_at = ? WHERE id = ?`).run(now, orig.id);
+  await credit(d, orig.sender_wallet_id!, orig.amount_minor, id, now);
+  await d.prepare(`UPDATE transactions SET status = 'reversed', updated_at = ? WHERE id = ?`).run(now, orig.id);
 
   const amountText = `EGP ${(orig.amount_minor / 100).toFixed(2)}`;
   if (orig.sender_user_id) {
-    notify(d, orig.sender_user_id, {
+    await notify(d, orig.sender_user_id, {
       type: "transfer_reversed",
       title: "Transfer refunded",
       message: `${amountText} was returned to your wallet.`,
@@ -195,27 +195,27 @@ function reverseInTx(d: ReturnType<typeof db>, actor: Actor, transactionId: stri
     });
   }
   if (orig.recipient_user_id) {
-    notify(d, orig.recipient_user_id, {
+    await notify(d, orig.recipient_user_id, {
       type: "transfer_reversed",
       title: "Transfer reversed",
       message: `A transfer of ${amountText} you received was reversed.`,
       data: { transactionId: id, originalTransactionId: orig.id },
     });
   }
-  audit(d, actor, "transfer.reversed", { type: "transaction", id: orig.id }, { reversalId: id, reason });
+  await audit(d, actor, "transfer.reversed", { type: "transaction", id: orig.id }, { reversalId: id, reason });
   return id;
 }
 
 /* Admin side (FR-15, FR-18) ---------------------------------------------------- */
 
-export function reviewComplaint(
+export async function reviewComplaint(
   actor: Actor,
   admin: UserRow,
   id: string,
   a: { status: "in_review" | "resolved" | "rejected"; resolutionNote?: string; reverseTransaction?: boolean },
 ) {
-  tx((d) => {
-    const c = d.prepare("SELECT * FROM complaints WHERE id = ?").get(id) as ComplaintRow | undefined;
+  await tx(async (d) => {
+    const c = await d.prepare("SELECT * FROM complaints WHERE id = ?").get(id) as ComplaintRow | undefined;
     if (!c) throw E.notFound("Request not found.");
     if (c.status === "resolved" || c.status === "rejected") {
       throw E.conflict("already_closed", "This request is already closed.");
@@ -232,25 +232,25 @@ export function reviewComplaint(
       if (c.kind !== "refund_request" || !c.transaction_id) {
         throw E.unprocessable("invalid_review", "Only refund requests linked to a transaction can be refunded.");
       }
-      reversalId = reverseInTx(d, actor, c.transaction_id, `Refund for request ${c.id}`);
+      reversalId = await reverseInTx(d, actor, c.transaction_id, `Refund for request ${c.id}`);
     }
 
     const now = nowIso();
     const closing = a.status !== "in_review";
-    d.prepare(
+    await d.prepare(
       `UPDATE complaints SET status = ?, resolution_note = COALESCE(?, resolution_note), reviewed_by = ?,
          updated_at = ?, resolved_at = ? WHERE id = ?`,
     ).run(a.status, a.resolutionNote?.trim() ?? null, admin.id, now, closing ? now : null, id);
 
-    notify(d, c.user_id, {
+    await notify(d, c.user_id, {
       type: "complaint_update",
       title: closing ? (a.status === "resolved" ? "Request resolved" : "Request closed") : "Request in review",
       message: a.resolutionNote?.trim() || "Our team is looking into your request.",
       data: { complaintId: id },
     });
-    audit(d, actor, "complaint.review", { type: "complaint", id }, { status: a.status, reversalId });
+    await audit(d, actor, "complaint.review", { type: "complaint", id }, { status: a.status, reversalId });
   });
-  return getComplaint(id)!;
+  return (await getComplaint(id))!;
 }
 
 /** Direct reversal by an admin, e.g. fraud found while investigating (FR-18). */

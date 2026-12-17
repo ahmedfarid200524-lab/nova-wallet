@@ -1,5 +1,5 @@
 /**
- * Versioned SQL migrations. Never edit an applied migration; add a new one.
+ * Versioned SQL migrations (PostgreSQL). Never edit an applied migration; add a new one.
  *
  * Integrity (NFR-07) is enforced by the database itself, not just app code:
  *  - wallets.balance_minor can never go below 0
@@ -48,7 +48,7 @@ CREATE INDEX ix_users_status_created ON users(status, created_at);
 CREATE TABLE wallets (
   id            TEXT PRIMARY KEY,            -- public wallet id, e.g. NW4821903377
   user_id       TEXT NOT NULL UNIQUE REFERENCES users(id),
-  balance_minor INTEGER NOT NULL DEFAULT 0 CHECK (balance_minor >= 0),
+  balance_minor BIGINT NOT NULL DEFAULT 0 CHECK (balance_minor >= 0),
   currency      TEXT NOT NULL DEFAULT 'EGP',
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
@@ -58,7 +58,7 @@ CREATE TABLE transactions (
   id                     TEXT PRIMARY KEY,
   type                   TEXT NOT NULL CHECK (type IN ('add_money','withdraw','transfer','reversal')),
   status                 TEXT NOT NULL CHECK (status IN ('pending','completed','failed','reversed')),
-  amount_minor           INTEGER NOT NULL CHECK (amount_minor > 0),
+  amount_minor           BIGINT NOT NULL CHECK (amount_minor > 0),
   currency               TEXT NOT NULL DEFAULT 'EGP',
   sender_wallet_id       TEXT REFERENCES wallets(id),
   recipient_wallet_id    TEXT REFERENCES wallets(id),
@@ -89,24 +89,24 @@ CREATE INDEX ix_tx_related   ON transactions(related_transaction_id);
 -- Every balance change is recorded here. balance == SUM(delta) per wallet,
 -- which the admin reconcile endpoint verifies.
 CREATE TABLE ledger_entries (
-  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   transaction_id      TEXT NOT NULL REFERENCES transactions(id),
   wallet_id           TEXT NOT NULL REFERENCES wallets(id),
-  delta_minor         INTEGER NOT NULL CHECK (delta_minor <> 0),
-  balance_after_minor INTEGER NOT NULL CHECK (balance_after_minor >= 0),
+  delta_minor         BIGINT NOT NULL CHECK (delta_minor <> 0),
+  balance_after_minor BIGINT NOT NULL CHECK (balance_after_minor >= 0),
   created_at          TEXT NOT NULL
 );
 CREATE INDEX ix_ledger_wallet ON ledger_entries(wallet_id, id);
 CREATE INDEX ix_ledger_tx     ON ledger_entries(transaction_id);
-CREATE TRIGGER ledger_no_update BEFORE UPDATE ON ledger_entries
-BEGIN SELECT RAISE(ABORT, 'ledger_entries is append-only'); END;
-CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger_entries
-BEGIN SELECT RAISE(ABORT, 'ledger_entries is append-only'); END;
+CREATE FUNCTION forbid_ledger_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'ledger_entries is append-only'; END; $$;
+CREATE TRIGGER ledger_no_update BEFORE UPDATE OR DELETE ON ledger_entries
+FOR EACH ROW EXECUTE FUNCTION forbid_ledger_change();
 
 CREATE TABLE otps (
   id           TEXT PRIMARY KEY,
   user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose      TEXT NOT NULL CHECK (purpose IN ('signup','login','transfer')),
+  purpose      TEXT NOT NULL CHECK (purpose IN ('signup','login','transfer','reset')),
   context      TEXT,                       -- e.g. the transfer's transaction id
   code_hash    TEXT NOT NULL,
   attempts     INTEGER NOT NULL DEFAULT 0,
@@ -198,7 +198,7 @@ CREATE TABLE idempotency_keys (
 );
 
 CREATE TABLE audit_log (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   actor_user_id TEXT,
   actor_role    TEXT,
   action        TEXT NOT NULL,
@@ -211,33 +211,10 @@ CREATE TABLE audit_log (
 CREATE INDEX ix_audit_created ON audit_log(created_at DESC, id DESC);
 CREATE INDEX ix_audit_actor   ON audit_log(actor_user_id, created_at DESC);
 CREATE INDEX ix_audit_entity  ON audit_log(entity_type, entity_id);
-CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_log
-BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
-CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_log
-BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
-`,
-  },
-  {
-    version: 2,
-    name: "otp_reset_purpose",
-    // SQLite can't alter a CHECK constraint, so rebuild the table.
-    sql: /* sql */ `
-CREATE TABLE otps_new (
-  id           TEXT PRIMARY KEY,
-  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose      TEXT NOT NULL CHECK (purpose IN ('signup','login','transfer','reset')),
-  context      TEXT,
-  code_hash    TEXT NOT NULL,
-  attempts     INTEGER NOT NULL DEFAULT 0,
-  max_attempts INTEGER NOT NULL DEFAULT 5,
-  expires_at   TEXT NOT NULL,
-  consumed_at  TEXT,
-  created_at   TEXT NOT NULL
-);
-INSERT INTO otps_new SELECT id, user_id, purpose, context, code_hash, attempts, max_attempts, expires_at, consumed_at, created_at FROM otps;
-DROP TABLE otps;
-ALTER TABLE otps_new RENAME TO otps;
-CREATE INDEX ix_otps_lookup ON otps(user_id, purpose, context, created_at DESC);
+CREATE FUNCTION forbid_audit_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$;
+CREATE TRIGGER audit_no_update BEFORE UPDATE OR DELETE ON audit_log
+FOR EACH ROW EXECUTE FUNCTION forbid_audit_change();
 `,
   },
 ];

@@ -41,11 +41,11 @@ export async function issueOtp(args: {
   const now = Date.now();
   const expiresAt = addMs(OTP.ttlMs, now);
 
-  tx((d) => {
+  await tx(async (d) => {
     // Cooldown between sends for the same challenge, and an hourly cap per user+purpose.
-    const last = d
+    const last = await d
       .prepare(
-        `SELECT created_at FROM otps WHERE user_id = ? AND purpose = ? AND context IS ?
+        `SELECT created_at FROM otps WHERE user_id = ? AND purpose = ? AND context IS NOT DISTINCT FROM ?
          ORDER BY created_at DESC LIMIT 1`,
       )
       .get(args.userId, args.purpose, context) as { created_at: string } | undefined;
@@ -53,17 +53,17 @@ export async function issueOtp(args: {
       const wait = Date.parse(last.created_at) + OTP.resendCooldownMs - now;
       if (wait > 0) throw E.tooMany("Please wait a moment before requesting another code.", Math.ceil(wait / 1000));
     }
-    const hourly = d
+    const hourly = await d
       .prepare(`SELECT COUNT(*) AS n FROM otps WHERE user_id = ? AND purpose = ? AND created_at > ?`)
       .get(args.userId, args.purpose, addMs(-T.HOUR, now)) as { n: number };
     if (hourly.n >= OTP.maxPerHour[args.purpose]) throw E.tooMany("Too many codes requested. Try again later.", 3600);
 
     // Only the newest code for a challenge is valid.
-    d.prepare(
-      `UPDATE otps SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND context IS ? AND consumed_at IS NULL`,
+    await d.prepare(
+      `UPDATE otps SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND context IS NOT DISTINCT FROM ? AND consumed_at IS NULL`,
     ).run(nowIso(), args.userId, args.purpose, context);
 
-    d.prepare(
+    await d.prepare(
       `INSERT INTO otps (id, user_id, purpose, context, code_hash, max_attempts, expires_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, args.userId, args.purpose, context, codeHash(id, code), OTP.maxAttempts, expiresAt, nowIso());
@@ -73,7 +73,7 @@ export async function issueOtp(args: {
     await getOtpSender().send({ phone: args.phone, code, purpose: args.purpose });
   } catch (e) {
     // Delivery failed: the code can never be used, so retire it.
-    db().prepare("UPDATE otps SET consumed_at = ? WHERE id = ?").run(nowIso(), id);
+    await db().prepare("UPDATE otps SET consumed_at = ? WHERE id = ?").run(nowIso(), id);
     if (e instanceof ApiError) throw e;
     console.error("OTP delivery failed", e);
     throw E.unavailable("otp_delivery_failed", "We couldn't send the code. Please try again.");
@@ -94,7 +94,7 @@ export type OtpCheck =
  * Look up either by `otpId` (sign-up / login challenge) or by
  * (userId, purpose, context) (transfer: the latest code for that transfer).
  */
-export function checkOtp(
+export async function checkOtp(
   d: DB,
   args: {
     purpose: OtpPurpose;
@@ -103,14 +103,14 @@ export function checkOtp(
     userId?: string;
     context?: string | null;
   },
-): OtpCheck {
+): Promise<OtpCheck> {
   let row: OtpRow | undefined;
   if (args.otpId) {
-    row = d.prepare("SELECT * FROM otps WHERE id = ?").get(args.otpId) as OtpRow | undefined;
+    row = await d.prepare("SELECT * FROM otps WHERE id = ?").get(args.otpId) as OtpRow | undefined;
   } else if (args.userId) {
-    row = d
+    row = await d
       .prepare(
-        `SELECT * FROM otps WHERE user_id = ? AND purpose = ? AND context IS ?
+        `SELECT * FROM otps WHERE user_id = ? AND purpose = ? AND context IS NOT DISTINCT FROM ?
          ORDER BY created_at DESC LIMIT 1`,
       )
       .get(args.userId, args.purpose, args.context ?? null) as OtpRow | undefined;
@@ -123,10 +123,10 @@ export function checkOtp(
   if (row.attempts >= row.max_attempts) return { ok: false, reason: "locked" };
 
   if (!safeEqual(row.code_hash, codeHash(row.id, args.code))) {
-    d.prepare("UPDATE otps SET attempts = attempts + 1 WHERE id = ?").run(row.id);
+    await d.prepare("UPDATE otps SET attempts = attempts + 1 WHERE id = ?").run(row.id);
     return { ok: false, reason: "invalid", attemptsLeft: row.max_attempts - row.attempts - 1 };
   }
-  d.prepare("UPDATE otps SET consumed_at = ?, attempts = attempts + 1 WHERE id = ?").run(
+  await d.prepare("UPDATE otps SET consumed_at = ?, attempts = attempts + 1 WHERE id = ?").run(
     nowIso(),
     row.id,
   );
@@ -149,8 +149,8 @@ export function otpError(c: Exclude<OtpCheck, { ok: true }>): ApiError {
 }
 
 /** Verify in its own transaction and throw a client-safe error on failure. */
-export function verifyOtpOrThrow(args: Parameters<typeof checkOtp>[1]): OtpRow {
-  const result = tx((d) => checkOtp(d, args));
+export async function verifyOtpOrThrow(args: Parameters<typeof checkOtp>[1]): Promise<OtpRow> {
+  const result = await tx((d) => checkOtp(d, args));
   if (!result.ok) throw otpError(result);
   return result.otp;
 }

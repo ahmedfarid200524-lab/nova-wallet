@@ -11,12 +11,12 @@ import { parseDateBound, TX_SELECT, userTxView, type JoinedTx } from "./transact
 
 type Totals = { moneyIn: number; moneyOut: number; count: number };
 
-function totalsBetween(walletId: string, from: string, to: string): Totals {
-  const r = db()
+async function totalsBetween(walletId: string, from: string, to: string): Promise<Totals> {
+  const r = await db()
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN recipient_wallet_id = @w THEN amount_minor END), 0) AS moneyIn,
-         COALESCE(SUM(CASE WHEN sender_wallet_id    = @w THEN amount_minor END), 0) AS moneyOut,
+         COALESCE(SUM(CASE WHEN recipient_wallet_id = @w THEN amount_minor END), 0) AS "moneyIn",
+         COALESCE(SUM(CASE WHEN sender_wallet_id    = @w THEN amount_minor END), 0) AS "moneyOut",
          COUNT(*) AS count
        FROM transactions
        WHERE (sender_wallet_id = @w OR recipient_wallet_id = @w)
@@ -26,7 +26,7 @@ function totalsBetween(walletId: string, from: string, to: string): Totals {
   return { moneyIn: r.moneyIn / 100, moneyOut: r.moneyOut / 100, count: r.count };
 }
 
-export function listStatements(walletId: string, accountCreatedAt: string, months = 12) {
+export async function listStatements(walletId: string, accountCreatedAt: string, months = 12) {
   const now = new Date().toISOString();
   const first = monthKey(accountCreatedAt);
   let key = monthKey(now);
@@ -41,7 +41,7 @@ export function listStatements(walletId: string, accountCreatedAt: string, month
   const currentKey = key;
   for (let i = 0; i < months && key >= first; i++) {
     const range = monthRange(key)!;
-    out.push({ id: key, month: monthLabel(key), current: key === currentKey, ...totalsBetween(walletId, range.from, range.to) });
+    out.push({ id: key, month: monthLabel(key), current: key === currentKey, ...await totalsBetween(walletId, range.from, range.to) });
     const [y, m] = key.split("-").map(Number);
     key = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
   }
@@ -55,7 +55,7 @@ const csvCell = (v: unknown): string => {
   return `"${s.replace(/"/g, '""')}"`;
 };
 
-export function statementCsv(walletId: string, a: { month?: string; from?: string; to?: string }) {
+export async function statementCsv(walletId: string, a: { month?: string; from?: string; to?: string }) {
   let from: string;
   let to: string;
   let label: string;
@@ -73,7 +73,7 @@ export function statementCsv(walletId: string, a: { month?: string; from?: strin
     throw E.badRequest("Provide month, or both from and to.");
   }
 
-  const rows = db()
+  const rows = await db()
     .prepare(
       `${TX_SELECT} WHERE (t.sender_wallet_id = ? OR t.recipient_wallet_id = ?)
          AND t.status IN ('completed','reversed') AND t.created_at >= ? AND t.created_at < ?

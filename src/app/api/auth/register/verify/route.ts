@@ -14,7 +14,7 @@ export const POST = publicRoute(async ({ req, actor }) => {
   const input = await body(req, otpVerifySchema);
   const { user, wallet } = await verifyRegistration(actor, input);
 
-  const s = createSession(user.id, actor.ip, req.headers.get("user-agent"));
-  audit(db(), { ...actor, userId: user.id, role: user.role }, "auth.login", { type: "user", id: user.id }, { via: "signup" });
+  const s = await createSession(user.id, actor.ip, req.headers.get("user-agent"));
+  await audit(db(), { ...actor, userId: user.id, role: user.role }, "auth.login", { type: "user", id: user.id }, { via: "signup" });
   return withSessionCookie(json({ user: profileView(user, wallet) }, { status: 201 }), s.token, s.maxAgeSec);
 });

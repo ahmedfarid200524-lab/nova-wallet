@@ -3,5 +3,5 @@ import { adminFlagReviewSchema } from "@/server/schemas";
 import { reviewRiskFlag } from "@/server/services/admin";
 
 export const PATCH = route("admin", async ({ req, actor, user, params }) =>
-  json(reviewRiskFlag(actor, user, params.id, await body(req, adminFlagReviewSchema))),
+  json(await reviewRiskFlag(actor, user, params.id, await body(req, adminFlagReviewSchema))),
 );

@@ -11,5 +11,5 @@ export const POST = publicRoute(async ({ req, actor }) => {
   const input = await body(req, otpVerifySchema);
   const r = await verifyLogin(actor, req.headers.get("user-agent"), input);
   if (r.kind !== "session") throw new Error("unexpected login state");
-  return withSessionCookie(json({ user: profileView(r.user, getWalletByUser(r.user.id)) }), r.token, r.maxAgeSec);
+  return withSessionCookie(json({ user: profileView(r.user, await getWalletByUser(r.user.id)) }), r.token, r.maxAgeSec);
 });

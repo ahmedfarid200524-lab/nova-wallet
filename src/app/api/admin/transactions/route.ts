@@ -14,7 +14,7 @@ const q = pageQuery.extend({
 });
 
 /** FR-18: monitor every transaction on the platform. */
-export const GET = route("admin", ({ req }) => {
+export const GET = route("admin", async ({ req }) => {
   const { minAmount, ...f } = query(req, q);
-  return json(listAllTransactions({ ...f, minAmountMinor: minAmount ? toMinor(minAmount) : undefined }));
+  return json(await listAllTransactions({ ...f, minAmountMinor: minAmount ? toMinor(minAmount) : undefined }));
 });

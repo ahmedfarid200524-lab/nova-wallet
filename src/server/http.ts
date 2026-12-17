@@ -110,10 +110,10 @@ export function route(auth: Exclude<Auth, "none">, handler: (ctx: Ctx) => Promis
   return async (req: NextRequest, rc: RouteContext) => {
     try {
       assertSameOrigin(req);
-      const session = resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
+      const session = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
       if (!session) throw E.unauthorized();
       if (auth === "admin" && session.user.role !== "admin") throw E.forbidden();
-      const wallet = getWalletByUser(session.user.id);
+      const wallet = await getWalletByUser(session.user.id);
       if (!wallet && session.user.role === "customer") throw E.notFound("Wallet not found.");
       const params = Object.fromEntries(Object.entries((await rc?.params) ?? {}).map(([k, v]) => [k, String(v)]));
       return await handler({

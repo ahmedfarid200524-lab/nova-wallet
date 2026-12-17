@@ -11,14 +11,14 @@ import type { DB } from "../db";
  * itself, so the check and the debit can't be separated by another writer.
  * Returns the new balance, or null if funds are insufficient (nothing changed).
  */
-export function debit(
+export async function debit(
   d: DB,
   walletId: string,
   amountMinor: number,
   transactionId: string,
   now: string,
-): number | null {
-  const r = d
+): Promise<number | null> {
+  const r = await d
     .prepare(
       `UPDATE wallets SET balance_minor = balance_minor - ?, updated_at = ?
        WHERE id = ? AND balance_minor >= ?`,
@@ -28,25 +28,25 @@ export function debit(
   return recordEntry(d, walletId, -amountMinor, transactionId, now);
 }
 
-export function credit(
+export async function credit(
   d: DB,
   walletId: string,
   amountMinor: number,
   transactionId: string,
   now: string,
-): number {
-  const r = d
+): Promise<number> {
+  const r = await d
     .prepare(`UPDATE wallets SET balance_minor = balance_minor + ?, updated_at = ? WHERE id = ?`)
     .run(amountMinor, now, walletId);
   if (r.changes !== 1) throw new Error(`Wallet ${walletId} not found`);
   return recordEntry(d, walletId, amountMinor, transactionId, now);
 }
 
-function recordEntry(d: DB, walletId: string, delta: number, transactionId: string, now: string): number {
-  const { balance_minor } = d
+async function recordEntry(d: DB, walletId: string, delta: number, transactionId: string, now: string): Promise<number> {
+  const { balance_minor } = await d
     .prepare("SELECT balance_minor FROM wallets WHERE id = ?")
     .get(walletId) as { balance_minor: number };
-  d.prepare(
+  await d.prepare(
     `INSERT INTO ledger_entries (transaction_id, wallet_id, delta_minor, balance_after_minor, created_at)
      VALUES (?, ?, ?, ?, ?)`,
   ).run(transactionId, walletId, delta, balance_minor, now);

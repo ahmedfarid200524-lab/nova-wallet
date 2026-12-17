@@ -10,5 +10,5 @@ export const GET = route("user", ({ user, wallet }) => json(profileView(user, wa
 export const PATCH = route("user", async ({ req, actor, user }) => {
   const patch = await body(req, profilePatchSchema);
   await updateProfile(actor, user, patch);
-  return json(profileView(getUserById(user.id)!, getWalletByUser(user.id)));
+  return json(profileView((await getUserById(user.id))!, await getWalletByUser(user.id)));
 });

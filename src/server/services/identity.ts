@@ -17,7 +17,7 @@ import type { Actor, UserRow } from "./types";
  * already on file (e.g. the provider was down during sign-up).
  */
 export async function submitIdentity(actor: Actor, userId: string, nationalId?: string) {
-  const user = db().prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
+  const user = await db().prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
   if (!user) throw E.notFound();
   if (user.identity_status === "approved") {
     throw E.conflict("already_verified", "Your identity is already verified.");
@@ -30,8 +30,8 @@ export async function submitIdentity(actor: Actor, userId: string, nationalId?: 
     }
     nid = nationalId;
     try {
-      tx((d) => {
-        d.prepare(
+      await tx(async (d) => {
+        await d.prepare(
           `UPDATE users SET national_id_enc = ?, national_id_hash = ?, national_id_last4 = ?,
              identity_status = 'pending', updated_at = ? WHERE id = ?`,
         ).run(encrypt(nid), hmac(nid, "nid"), nid.slice(-4), nowIso(), userId);
@@ -51,29 +51,29 @@ export async function submitIdentity(actor: Actor, userId: string, nationalId?: 
 
   const result = await getIdVerification().verify({ nationalId: nid, fullName: user.name });
 
-  tx((d) => {
+  await tx(async (d) => {
     const now = nowIso();
     if (result.status === "approved") {
-      d.prepare(
+      await d.prepare(
         `UPDATE users SET identity_status = 'approved', verification_level = 'verified', updated_at = ? WHERE id = ?`,
       ).run(now, userId);
-      notify(d, userId, {
+      await notify(d, userId, {
         type: "identity",
         title: "Identity verified",
         message: "You can now send money and withdraw to your bank.",
       });
     } else if (result.status === "rejected") {
-      d.prepare(`UPDATE users SET identity_status = 'rejected', updated_at = ? WHERE id = ?`).run(now, userId);
-      notify(d, userId, {
+      await d.prepare(`UPDATE users SET identity_status = 'rejected', updated_at = ? WHERE id = ?`).run(now, userId);
+      await notify(d, userId, {
         type: "identity",
         title: "Identity check failed",
         message: "We couldn't verify your ID. Check the number and try again, or contact support.",
       });
     } else {
-      d.prepare(`UPDATE users SET identity_status = 'pending', updated_at = ? WHERE id = ?`).run(now, userId);
+      await d.prepare(`UPDATE users SET identity_status = 'pending', updated_at = ? WHERE id = ?`).run(now, userId);
     }
-    audit(d, actor, "identity.submit", { type: "user", id: userId }, { result: result.status });
+    await audit(d, actor, "identity.submit", { type: "user", id: userId }, { result: result.status });
   });
 
-  return db().prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow;
+  return await db().prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow;
 }

@@ -11,4 +11,4 @@ const q = pageQuery.extend({
 });
 
 /** NFR-12: the audit trail of financial and administrative actions. */
-export const GET = route("admin", ({ req }) => json(listAudit(query(req, q))));
+export const GET = route("admin", async ({ req }) => json(await listAudit(query(req, q))));

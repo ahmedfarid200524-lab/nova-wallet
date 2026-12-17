@@ -8,4 +8,4 @@ const q = pageQuery.extend({
   kind: z.enum(["complaint", "refund_request"]).optional(),
 });
 
-export const GET = route("admin", ({ req }) => json(listComplaints(query(req, q))));
+export const GET = route("admin", async ({ req }) => json(await listComplaints(query(req, q))));

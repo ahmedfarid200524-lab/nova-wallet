@@ -25,7 +25,7 @@ export const POST = publicRoute(async ({ req, actor }) => {
     });
   }
   return withSessionCookie(
-    json({ twoFactorRequired: false, user: profileView(r.user, getWalletByUser(r.user.id)) }),
+    json({ twoFactorRequired: false, user: profileView(r.user, await getWalletByUser(r.user.id)) }),
     r.token,
     r.maxAgeSec,
   );

@@ -16,20 +16,20 @@ import type { Actor, UserRow, WalletRow } from "./types";
 
 /* FR-05 -------------------------------------------------------------------- */
 
-function walletOrThrow(userId: string): WalletRow {
-  const w = db().prepare("SELECT * FROM wallets WHERE user_id = ?").get(userId) as WalletRow | undefined;
+async function walletOrThrow(userId: string): Promise<WalletRow> {
+  const w = await db().prepare("SELECT * FROM wallets WHERE user_id = ?").get(userId) as WalletRow | undefined;
   if (!w) throw E.notFound("Wallet not found.");
   return w;
 }
 
-export function getWalletView(user: UserRow) {
-  const w = walletOrThrow(user.id);
-  expireStalePending(db(), w.id);
+export async function getWalletView(user: UserRow) {
+  const w = await walletOrThrow(user.id);
+  await expireStalePending(db(), w.id);
   return {
     id: w.id,
     balance: w.balance_minor / 100,
     currency: w.currency,
-    limits: limitsView(db(), user.verification_level, w.id),
+    limits: await limitsView(db(), user.verification_level, w.id),
   };
 }
 
@@ -52,18 +52,18 @@ export async function addMoney(
   a: { amountMinor: number; cardId: string; idempotencyKey: string },
 ) {
   requireActive(user);
-  const wallet = walletOrThrow(user.id);
+  const wallet = await walletOrThrow(user.id);
   const hash = requestHash({ t: "add", amount: a.amountMinor, card: a.cardId });
 
-  const step = tx((d) => {
-    const existing = findIdempotent(d, user.id, a.idempotencyKey, hash);
+  const step = await tx(async (d) => {
+    const existing = await findIdempotent(d, user.id, a.idempotencyKey, hash);
     if (existing) return { replay: true as const, id: existing.id };
 
-    const fresh = d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
+    const fresh = await d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
     requireActive(fresh);
-    checkAddMoney(d, fresh.verification_level, wallet.id, a.amountMinor);
+    await checkAddMoney(d, fresh.verification_level, wallet.id, a.amountMinor);
 
-    const card = d
+    const card = await d
       .prepare("SELECT * FROM cards WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
       .get(a.cardId, user.id) as
       | { token: string; brand: string; last4: string; exp_month: number; exp_year: number }
@@ -75,13 +75,13 @@ export async function addMoney(
 
     const id = randomId("txn");
     const now = nowIso();
-    d.prepare(
+    await d.prepare(
       `INSERT INTO transactions (id, type, status, amount_minor, recipient_wallet_id, method,
          counterparty_name, counterparty_ref, created_by, created_at, updated_at)
        VALUES (?, 'add_money', 'pending', ?, ?, 'card', ?, ?, ?, ?, ?)`,
     ).run(id, a.amountMinor, wallet.id, `${card.brand} •••• ${card.last4}`, card.last4, user.id, now, now);
-    recordIdempotent(d, user.id, a.idempotencyKey, hash, id);
-    audit(d, actor, "wallet.add_money.initiated", { type: "transaction", id }, { amountMinor: a.amountMinor });
+    await recordIdempotent(d, user.id, a.idempotencyKey, hash, id);
+    await audit(d, actor, "wallet.add_money.initiated", { type: "transaction", id }, { amountMinor: a.amountMinor });
     return { replay: false as const, id, cardToken: card.token };
   });
 
@@ -101,33 +101,33 @@ export async function addMoney(
       throw E.unavailable("payment_unavailable", "We couldn't reach the payment provider. Check your history before retrying.");
     }
 
-    tx((d) => {
-      const row = getJoinedTx(d, step.id)!;
+    await tx(async (d) => {
+      const row = (await getJoinedTx(d, step.id))!;
       if (row.status !== "pending") return;
       const now = nowIso();
       if (outcome.status === "approved") {
-        credit(d, wallet.id, a.amountMinor, step.id, now);
-        d.prepare(
+        await credit(d, wallet.id, a.amountMinor, step.id, now);
+        await d.prepare(
           `UPDATE transactions SET status = 'completed', provider_ref = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
         ).run(outcome.providerRef, now, now, step.id);
-        notify(d, user.id, {
+        await notify(d, user.id, {
           type: "money_added",
           title: "Money added",
           message: `EGP ${(a.amountMinor / 100).toFixed(2)} was added to your wallet.`,
           data: { transactionId: step.id },
         });
-        audit(d, actor, "wallet.add_money.completed", { type: "transaction", id: step.id });
+        await audit(d, actor, "wallet.add_money.completed", { type: "transaction", id: step.id });
       } else {
-        d.prepare(
+        await d.prepare(
           `UPDATE transactions SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ?`,
         ).run(outcome.reason, now, step.id);
-        audit(d, actor, "wallet.add_money.declined", { type: "transaction", id: step.id }, { reason: outcome.reason });
+        await audit(d, actor, "wallet.add_money.declined", { type: "transaction", id: step.id }, { reason: outcome.reason });
       }
     });
   }
 
-  const row = getJoinedTx(db(), step.id)!;
-  const w = walletOrThrow(user.id);
+  const row = (await getJoinedTx(db(), step.id))!;
+  const w = await walletOrThrow(user.id);
   return { replay: step.replay, transaction: userTxView(row, wallet.id), balance: w.balance_minor / 100 };
 }
 
@@ -144,31 +144,31 @@ export async function withdraw(
   a: { amountMinor: number; iban: string; holderName: string; idempotencyKey: string },
 ) {
   requireActive(user);
-  const wallet = walletOrThrow(user.id);
+  const wallet = await walletOrThrow(user.id);
   const iban = a.iban.replace(/\s+/g, "").toUpperCase();
   const hash = requestHash({ t: "wd", amount: a.amountMinor, iban, holder: a.holderName.trim() });
 
-  const step = tx((d) => {
-    const existing = findIdempotent(d, user.id, a.idempotencyKey, hash);
+  const step = await tx(async (d) => {
+    const existing = await findIdempotent(d, user.id, a.idempotencyKey, hash);
     if (existing) return { replay: true as const, id: existing.id };
 
-    const fresh = d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
+    const fresh = await d.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as UserRow;
     requireActive(fresh);
-    checkOutgoing(d, fresh.verification_level, wallet.id, a.amountMinor);
+    await checkOutgoing(d, fresh.verification_level, wallet.id, a.amountMinor);
 
     const id = randomId("txn");
     const now = nowIso();
-    d.prepare(
+    await d.prepare(
       `INSERT INTO transactions (id, type, status, amount_minor, sender_wallet_id, method,
          counterparty_name, counterparty_ref, created_by, created_at, updated_at)
        VALUES (?, 'withdraw', 'pending', ?, ?, 'bank', ?, ?, ?, ?, ?)`,
     ).run(id, a.amountMinor, wallet.id, a.holderName.trim(), maskIban(iban), user.id, now, now);
 
-    if (debit(d, wallet.id, a.amountMinor, id, now) === null) {
+    if (await debit(d, wallet.id, a.amountMinor, id, now) === null) {
       throw new ApiError(422, "insufficient_funds", "You don't have enough money for this withdrawal.");
     }
-    recordIdempotent(d, user.id, a.idempotencyKey, hash, id);
-    audit(d, actor, "wallet.withdraw.initiated", { type: "transaction", id }, { amountMinor: a.amountMinor });
+    await recordIdempotent(d, user.id, a.idempotencyKey, hash, id);
+    await audit(d, actor, "wallet.withdraw.initiated", { type: "transaction", id }, { amountMinor: a.amountMinor });
     return { replay: false as const, id };
   });
 
@@ -188,39 +188,39 @@ export async function withdraw(
       throw E.unavailable("bank_unavailable", "We couldn't reach the bank. Your withdrawal is pending; check your history.");
     }
 
-    tx((d) => {
-      const row = getJoinedTx(d, step.id)!;
+    await tx(async (d) => {
+      const row = (await getJoinedTx(d, step.id))!;
       if (row.status !== "pending") return;
       const now = nowIso();
       if (outcome.status === "sent") {
-        d.prepare(
+        await d.prepare(
           `UPDATE transactions SET status = 'completed', provider_ref = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
         ).run(outcome.providerRef, now, now, step.id);
-        notify(d, user.id, {
+        await notify(d, user.id, {
           type: "money_withdrawn",
           title: "Withdrawal sent",
           message: `EGP ${(a.amountMinor / 100).toFixed(2)} is on its way to ${row.counterparty_name}.`,
           data: { transactionId: step.id },
         });
-        evaluateOutgoing(d, { userId: user.id, walletId: wallet.id, transactionId: step.id, amountMinor: a.amountMinor, kind: "withdraw" });
-        audit(d, actor, "wallet.withdraw.completed", { type: "transaction", id: step.id });
+        await evaluateOutgoing(d, { userId: user.id, walletId: wallet.id, transactionId: step.id, amountMinor: a.amountMinor, kind: "withdraw" });
+        await audit(d, actor, "wallet.withdraw.completed", { type: "transaction", id: step.id });
       } else {
-        credit(d, wallet.id, a.amountMinor, step.id, now); // give the money back
-        d.prepare(
+        await credit(d, wallet.id, a.amountMinor, step.id, now); // give the money back
+        await d.prepare(
           `UPDATE transactions SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ?`,
         ).run(outcome.reason, now, step.id);
-        notify(d, user.id, {
+        await notify(d, user.id, {
           type: "withdrawal_failed",
           title: "Withdrawal failed",
           message: `Your withdrawal of EGP ${(a.amountMinor / 100).toFixed(2)} failed and the money is back in your wallet.`,
           data: { transactionId: step.id },
         });
-        audit(d, actor, "wallet.withdraw.failed", { type: "transaction", id: step.id }, { reason: outcome.reason });
+        await audit(d, actor, "wallet.withdraw.failed", { type: "transaction", id: step.id }, { reason: outcome.reason });
       }
     });
   }
 
-  const row = getJoinedTx(db(), step.id)!;
-  const w = walletOrThrow(user.id);
+  const row = (await getJoinedTx(db(), step.id))!;
+  const w = await walletOrThrow(user.id);
   return { replay: step.replay, transaction: userTxView(row, wallet.id), balance: w.balance_minor / 100 };
 }

@@ -9,14 +9,14 @@ import type { Actor } from "./types";
  * Call this INSIDE the same DB transaction as the change it describes so the
  * two can't diverge. Never put secrets (passwords, OTP codes, full IDs) in metadata.
  */
-export function audit(
+export async function audit(
   d: DB,
   actor: Actor,
   action: string,
   entity?: { type: string; id: string },
   metadata?: Record<string, unknown>,
-): void {
-  d.prepare(
+): Promise<void> {
+  await d.prepare(
     `INSERT INTO audit_log (actor_user_id, actor_role, action, entity_type, entity_id, metadata_json, ip, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -43,7 +43,7 @@ type AuditRow = {
   created_at: string;
 };
 
-export function listAudit(f: {
+export async function listAudit(f: {
   actorUserId?: string;
   action?: string;
   entityType?: string;
@@ -62,7 +62,7 @@ export function listAudit(f: {
     where.push("(created_at < ? OR (created_at = ? AND id < ?))");
     args.push(cur.createdAt, cur.createdAt, Number(cur.id));
   }
-  const rows = db()
+  const rows = await db()
     .prepare(
       `SELECT * FROM audit_log ${where.length ? "WHERE " + where.join(" AND ") : ""}
        ORDER BY created_at DESC, id DESC LIMIT ?`,

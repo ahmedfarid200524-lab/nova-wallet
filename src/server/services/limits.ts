@@ -9,18 +9,18 @@ import { LIMIT_WINDOW_MS, LIMITS, type VerificationLevel } from "../policy";
  * "Daily" is a rolling 24 hours (no time-zone/DST edge cases).
  */
 
-export function usage(d: DB, walletId: string, now = Date.now()) {
+export async function usage(d: DB, walletId: string, now = Date.now()) {
   const since = addMs(-LIMIT_WINDOW_MS, now);
   // Outgoing counts completed transfers/withdrawals, plus withdrawals still
   // being paid out. A transfer waiting for its OTP hasn't moved money yet.
-  const out = d
+  const out = await d
     .prepare(
       `SELECT COALESCE(SUM(amount_minor), 0) AS n FROM transactions
        WHERE sender_wallet_id = ? AND type IN ('transfer','withdraw') AND created_at >= ?
          AND (status = 'completed' OR (status = 'pending' AND type = 'withdraw'))`,
     )
     .get(walletId, since) as { n: number };
-  const add = d
+  const add = await d
     .prepare(
       `SELECT COALESCE(SUM(amount_minor), 0) AS n FROM transactions
        WHERE recipient_wallet_id = ? AND type = 'add_money' AND created_at >= ?
@@ -30,9 +30,9 @@ export function usage(d: DB, walletId: string, now = Date.now()) {
   return { outgoing: out.n, addMoney: add.n };
 }
 
-export function limitsView(d: DB, level: VerificationLevel, walletId: string) {
+export async function limitsView(d: DB, level: VerificationLevel, walletId: string) {
   const l = LIMITS[level];
-  const u = usage(d, walletId);
+  const u = await usage(d, walletId);
   return {
     verificationLevel: level,
     perTransaction: l.perTransaction / 100,
@@ -62,12 +62,12 @@ function perTx(level: VerificationLevel, amount: number) {
 }
 
 /** Sending money or withdrawing: needs a verified identity (use cases: "include Verify Identity"). */
-export function checkOutgoing(
+export async function checkOutgoing(
   d: DB,
   level: VerificationLevel,
   walletId: string,
   amount: number,
-): void {
+): Promise<void> {
   if (level !== "verified") {
     throw new ApiError(
       403,
@@ -76,7 +76,7 @@ export function checkOutgoing(
     );
   }
   perTx(level, amount);
-  const used = usage(d, walletId).outgoing;
+  const used = (await usage(d, walletId)).outgoing;
   const cap = LIMITS[level].dailyOutgoing;
   if (used + amount > cap) {
     throw new ApiError(
@@ -88,9 +88,9 @@ export function checkOutgoing(
   }
 }
 
-export function checkAddMoney(d: DB, level: VerificationLevel, walletId: string, amount: number): void {
+export async function checkAddMoney(d: DB, level: VerificationLevel, walletId: string, amount: number): Promise<void> {
   perTx(level, amount);
-  const used = usage(d, walletId).addMoney;
+  const used = (await usage(d, walletId)).addMoney;
   const cap = LIMITS[level].dailyAddMoney;
   if (used + amount > cap) {
     throw new ApiError(
