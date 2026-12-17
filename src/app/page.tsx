@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import React from 'react'
+import { Greeting, TodayLabel } from '@/_components/UserName'
 
 type Transaction = {
   id: number
@@ -175,8 +176,8 @@ const Home = () => {
       {/* Header */}
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-sm text-slate-500">Sunday, 13 December</p>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Good morning, Alex</h1>
+          <p className="text-sm text-slate-500"><TodayLabel /></p>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl"><Greeting /></h1>
         </div>
 
         <div className="flex w-full items-center gap-3 sm:w-auto">

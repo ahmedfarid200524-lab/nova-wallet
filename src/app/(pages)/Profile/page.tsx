@@ -8,6 +8,7 @@ import { faLock } from '@fortawesome/free-solid-svg-icons';
 import { faCircleInfo } from '@fortawesome/free-solid-svg-icons';
 import { faRightToBracket } from '@fortawesome/free-solid-svg-icons';
 import Link from 'next/link';
+import { UserField } from '@/_components/UserName';
 import SignOutButton from '@/_components/ui/SignOutButton';
 
 
@@ -18,10 +19,10 @@ const Profile = () => {
         Profile
       </div>
       <div className='bg-white rounded-2xl w-full p-7 flex gap-2.5 mb-5'>
-        <div className='rounded-4xl text-xl font-bold w-15 flex justify-center items-center h-15 bg-yellow-200'><p>A</p></div>
+        <div className='rounded-4xl text-xl font-bold w-15 flex justify-center items-center h-15 bg-yellow-200'><p><UserField field='initials' /></p></div>
         <div>
-          <p className='font-bold text-2xl'>Alex morgan</p>
-          <p className='text-sm'>Alex@gmail.com</p>
+          <p className='font-bold text-2xl'><UserField field='name' /></p>
+          <p className='text-sm'><UserField field='email' /></p>
         </div>
       </div>
 
