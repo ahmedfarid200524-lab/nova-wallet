@@ -3,7 +3,7 @@
 
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import React, { Suspense, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import OtpStep, { type Challenge } from '@/_components/ui/OtpStep'
 import { api, messageOf } from '@/lib/api'
 
@@ -17,6 +17,17 @@ const Login = () => {
   const [challenge, setChallenge] = useState<Challenge | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  // Already signed in? Go straight to the app.
+  useEffect(() => {
+    let alive = true
+    api('/me')
+      .then(() => alive && router.replace(safeNext(params.get('next'))))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [router, params])
 
   const done = () => {
     router.replace(safeNext(params.get('next')))
