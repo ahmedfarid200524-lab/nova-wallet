@@ -10,6 +10,7 @@ export type AdminUser = {
   name: string;
   email: string;
   phone: string;
+  role: "customer" | "admin";
   status: "active" | "suspended";
   verificationLevel: string;
   identityStatus: string;

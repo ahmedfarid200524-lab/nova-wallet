@@ -2,11 +2,13 @@
 
 import React, { useState } from "react";
 import { Alert, Button, Card, StatusBadge, TextInput } from "@/_components/ui";
-import { api, messageOf } from "@/lib/api";
+import { api, messageOf, type Me } from "@/lib/api";
+import { useApi } from "@/lib/useApi";
 import { dateTime, egp } from "@/lib/format";
 import { ListFooter, SELECT, TableWrap, Td, Th, usePaged, type AdminUser } from "./shared";
 
 export default function Users() {
+  const meId = useApi<Me>("/me").data?.id;
   const [q, setQ] = useState("");
   const [applied, setApplied] = useState("");
   const [status, setStatus] = useState("");
@@ -65,19 +67,29 @@ export default function Users() {
         </Card>
       )}
 
+      {!target && err && <Alert>{err}</Alert>}
+
       <TableWrap>
         <thead><tr><Th>User</Th><Th>Wallet</Th><Th>Identity</Th><Th>Status</Th><Th /></tr></thead>
         <tbody className="divide-y divide-gray-100 bg-white">
           {list.items.map((u) => (
             <tr key={u.id}>
-              <Td><p className="font-semibold">{u.name}</p><p className="text-xs text-slate-500">{u.email}</p><p className="text-xs text-slate-500">{u.phone} · joined {dateTime(u.createdAt)}</p></Td>
+              <Td><p className="font-semibold">{u.name}{u.role === "admin" && <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700">Admin</span>}</p><p className="text-xs text-slate-500">{u.email}</p><p className="text-xs text-slate-500">{u.phone} · joined {dateTime(u.createdAt)}</p></Td>
               <Td>{u.wallet ? <><p>{egp(u.wallet.balance)}</p><p className="text-xs text-slate-500">{u.wallet.id}</p></> : "-"}</Td>
               <Td>
                 <StatusBadge status={u.identityStatus === "none" ? "pending" : u.identityStatus} />
                 {u.identityStatus !== "approved" && <button className="mt-1 block text-xs font-bold text-indigo-700" onClick={() => act(`/admin/users/${u.id}/identity`, { approved: true, note: "Approved manually" })}>Approve manually</button>}
               </Td>
               <Td><StatusBadge status={u.status} />{u.suspendedReason && <p className="mt-1 max-w-40 text-xs text-slate-500">{u.suspendedReason}</p>}</Td>
-              <Td><Button variant="ghost" className="!min-h-9 !px-3" onClick={() => { setTarget(u); setErr(""); }}>{u.status === "active" ? "Suspend" : "Reactivate"}</Button></Td>
+              <Td>
+                {u.role !== "admin" && <Button variant="ghost" className="!min-h-9 !px-3" onClick={() => { setTarget(u); setErr(""); }}>{u.status === "active" ? "Suspend" : "Reactivate"}</Button>}
+                {u.id !== meId && u.status === "active" && (
+                  <Button variant="ghost" className="!min-h-9 !px-3" disabled={busy}
+                    onClick={() => { if (window.confirm(u.role === "admin" ? `Remove admin access from ${u.name}?` : `Make ${u.name} an administrator? They will be able to manage all users and transactions.`)) void act(`/admin/users/${u.id}/role`, { role: u.role === "admin" ? "customer" : "admin" }); }}>
+                    {u.role === "admin" ? "Remove admin" : "Make admin"}
+                  </Button>
+                )}
+              </Td>
             </tr>
           ))}
         </tbody>

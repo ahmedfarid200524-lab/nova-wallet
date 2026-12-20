@@ -135,6 +135,8 @@ export const adminStatusSchema = z.object({
   reason: z.string().trim().max(300).optional(),
 });
 
+export const adminRoleSchema = z.object({ role: z.enum(["admin", "customer"]) });
+
 export const adminIdentitySchema = z.object({
   approved: z.boolean(),
   note: z.string().trim().max(300).optional(),

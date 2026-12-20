@@ -94,6 +94,25 @@ export async function setUserStatus(
   return getUserDetail(userId);
 }
 
+/** Grant or remove administrator access. Admins can't change their own role, so one admin always remains. */
+export async function setUserRole(actor: Actor, admin: UserRow, userId: string, a: { role: "admin" | "customer" }) {
+  if (userId === admin.id) throw E.unprocessable("self_action", "You can't change your own role.");
+  await tx(async (d) => {
+    const u = await d.prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
+    if (!u || u.status === "pending") throw E.notFound("User not found.");
+    if (u.role === a.role) throw E.conflict("no_change", `This account is already ${a.role === "admin" ? "an administrator" : "a customer"}.`);
+    if (a.role === "admin" && u.status !== "active") throw E.unprocessable("not_active", "Reactivate the account before making it an administrator.");
+    await d.prepare("UPDATE users SET role = ?, updated_at = ? WHERE id = ?").run(a.role, nowIso(), userId);
+    await audit(d, actor, a.role === "admin" ? "user.make_admin" : "user.remove_admin", { type: "user", id: userId });
+    await notify(d, userId, {
+      type: "account",
+      title: a.role === "admin" ? "You are now an administrator" : "Administrator access removed",
+      message: a.role === "admin" ? "You can open the Admin console from the menu." : "Your account is a regular customer account again.",
+    });
+  });
+  return getUserDetail(userId);
+}
+
 /** Admin override for identity review (e.g. manual KYC after provider rejection). */
 export async function setIdentity(actor: Actor, userId: string, approved: boolean, note?: string) {
   await tx(async (d) => {
