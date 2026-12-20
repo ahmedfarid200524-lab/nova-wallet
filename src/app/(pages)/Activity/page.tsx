@@ -1,47 +1,34 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { Alert, Button } from "@/_components/ui";
+import { api, messageOf, type Page, type Tx } from "@/lib/api";
+import { useApi } from "@/lib/useApi";
 
 /* NOVA "Activity" page. Tailwind CSS v3+.
    Searchable, filterable feed grouped by day.
    Phones: name + time + amount. md+: adds method and status columns. */
 
 type Filter = "all" | "in" | "out";
-type Kind = "coffee" | "salary" | "ride" | "bag" | "metro" | "food" | "transfer";
 
-type Tx = {
-  id: number;
-  day: string;
-  name: string;
-  method: string;
-  time: string;
-  amount: number;
-  kind: Kind;
-  status: "Completed" | "Pending";
-};
-
-const transactions: Tx[] = [
-  { id: 1, day: "Today", name: "Coffee House", method: "Card", time: "10:24 AM", amount: -95, kind: "coffee", status: "Completed" },
-  { id: 2, day: "Today", name: "Salary", method: "Bank transfer", time: "08:00 AM", amount: 18000, kind: "salary", status: "Completed" },
-  { id: 3, day: "Today", name: "Ride app", method: "Wallet", time: "07:42 AM", amount: -62, kind: "ride", status: "Completed" },
-  { id: 4, day: "Today", name: "Online Store", method: "Card", time: "07:10 AM", amount: -740, kind: "bag", status: "Pending" },
-  { id: 5, day: "Yesterday", name: "Metro", method: "Wallet", time: "06:50 PM", amount: -18, kind: "metro", status: "Completed" },
-  { id: 6, day: "Yesterday", name: "Sara Ali", method: "NOVA transfer", time: "02:15 PM", amount: 450, kind: "transfer", status: "Completed" },
-  { id: 7, day: "Yesterday", name: "Burger Spot", method: "Card", time: "01:05 PM", amount: -210, kind: "food", status: "Completed" },
-  { id: 8, day: "11 December", name: "Omar Hassan", method: "NOVA transfer", time: "09:30 PM", amount: -300, kind: "transfer", status: "Completed" },
-  { id: 9, day: "11 December", name: "Coffee House", method: "Card", time: "09:12 AM", amount: -85, kind: "coffee", status: "Completed" },
-];
-
-const kindStyle: Record<Kind, { tint: string; d: string }> = {
-  coffee: { tint: "bg-orange-100 text-orange-800", d: "M5 9h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3" },
-  salary: { tint: "bg-emerald-100 text-emerald-700", d: "M4 8h16v11H4zM9 8V5h6v3M4 13h16" },
-  ride: { tint: "bg-indigo-100 text-indigo-700", d: "M5 16V11l2-5h10l2 5v5M5 16h14M7 19v-3M17 19v-3" },
-  bag: { tint: "bg-purple-100 text-purple-700", d: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0" },
-  metro: { tint: "bg-rose-100 text-rose-700", d: "M6 4h12v12H6zM6 11h12M9 20l-2 1M15 20l2 1M9 16v2M15 16v2" },
-  food: { tint: "bg-amber-100 text-amber-800", d: "M6 3v8a2 2 0 0 0 2 2v8M10 3v6M14 21V3c3 1 4 4 4 8h-4" },
+const KIND_STYLE: Record<string, { tint: string; d: string }> = {
+  add_money: { tint: "bg-emerald-100 text-emerald-700", d: "M12 5v14M5 12h14" },
+  withdraw: { tint: "bg-rose-100 text-rose-700", d: "M5 12h14M13 6l6 6-6 6" },
   transfer: { tint: "bg-sky-100 text-sky-700", d: "M7 17 17 7M8 7h9v9" },
+  reversal: { tint: "bg-slate-200 text-slate-700", d: "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
 };
+
+const dayLabel = (iso: string) => {
+  const d = new Date(iso);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+};
+const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const Icon = ({ d, className = "h-5 w-5" }: { d: string; className?: string }) => (
   <svg
@@ -56,7 +43,7 @@ const Icon = ({ d, className = "h-5 w-5" }: { d: string; className?: string }) =
   </svg>
 );
 
-const fmt = (n: number) => n.toLocaleString("en-US");
+const fmt = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signed = (n: number) => `${n < 0 ? "-" : "+"}EGP ${fmt(Math.abs(n))}`;
 
 const filters: { id: Filter; label: string }[] = [
@@ -68,29 +55,63 @@ const filters: { id: Filter; label: string }[] = [
 const Activity = () => {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [extra, setExtra] = useState<Tx[]>([]);
+  const [cursor, setCursor] = useState<string | null | undefined>(undefined);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreErr, setMoreErr] = useState("");
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return transactions.filter((t) => {
-      if (filter === "in" && t.amount < 0) return false;
-      if (filter === "out" && t.amount > 0) return false;
-      if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.method.toLowerCase().includes(q) ||
-        String(Math.abs(t.amount)).includes(q.replace(/,/g, ""))
-      );
-    });
-  }, [filter, query]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const qs = new URLSearchParams({ limit: "30" });
+  if (filter !== "all") qs.set("direction", filter);
+  if (debounced) qs.set("q", debounced);
+  const path = `/transactions?${qs}`;
+  const feed = useApi<Page<Tx>>(path);
+
+  const first = feed.data?.items ?? [];
+  const next = cursor === undefined ? feed.data?.nextCursor ?? null : cursor;
+  const visible = useMemo(() => (cursor === undefined ? first : [...first, ...extra]), [cursor, first, extra]);
+
+  // A new filter/search/refresh starts the list again from the first page.
+  const key = path;
+  const [lastKey, setLastKey] = useState(key);
+  if (lastKey !== key) {
+    setLastKey(key);
+    setExtra([]);
+    setCursor(undefined);
+  }
+
+  const more = async () => {
+    if (!next || moreBusy) return;
+    setMoreBusy(true);
+    setMoreErr("");
+    try {
+      const r = await api<Page<Tx>>(`${path}&cursor=${encodeURIComponent(next)}`);
+      setExtra((e) => [...(cursor === undefined ? [] : e), ...r.items]);
+      setCursor(r.nextCursor);
+    } catch (e) {
+      setMoreErr(messageOf(e));
+    } finally {
+      setMoreBusy(false);
+    }
+  };
 
   const groups = useMemo(() => {
     const map = new Map<string, Tx[]>();
-    visible.forEach((t) => map.set(t.day, [...(map.get(t.day) ?? []), t]));
+    visible.forEach((t) => {
+      const d = dayLabel(t.createdAt);
+      map.set(d, [...(map.get(d) ?? []), t]);
+    });
     return Array.from(map.entries());
   }, [visible]);
 
-  const moneyIn = visible.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
-  const moneyOut = visible.filter((t) => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const done = visible.filter((t) => t.status === "completed");
+  const moneyIn = done.filter((t) => t.signedAmount > 0).reduce((s, t) => s + t.signedAmount, 0);
+  const moneyOut = done.filter((t) => t.signedAmount < 0).reduce((s, t) => s + Math.abs(t.signedAmount), 0);
 
   return (
     <div className="min-h-screen bg-[#F3F4FA] px-4 pb-32 pt-8 text-[#0B1030] sm:px-8 lg:px-9 lg:pb-10 lg:pt-7">
@@ -154,10 +175,12 @@ const Activity = () => {
 
         {/* Feed */}
         <div className="mt-4 flex flex-col gap-4">
-          {groups.length === 0 && (
+          {feed.error && !feed.data && <Alert>{feed.error.message}</Alert>}
+          {feed.loading && !feed.data && <div className="h-40 animate-pulse rounded-3xl bg-white" aria-label="Loading activity" />}
+          {feed.data && groups.length === 0 && (
             <div className="rounded-3xl bg-white p-8 text-center shadow-sm">
               <p className="font-extrabold">No transactions found</p>
-              <p className="mt-1 text-sm font-medium text-[#575E80]">Try a different search or filter.</p>
+              <p className="mt-1 text-sm font-medium text-[#575E80]">{query || filter !== "all" ? "Try a different search or filter." : "Your transfers, top-ups and withdrawals will appear here."}</p>
               <button
                 onClick={() => {
                   setQuery("");
@@ -177,41 +200,53 @@ const Activity = () => {
                 {items.map((t) => (
                   <li
                     key={t.id}
+                  >
+                  <Link
+                    href={`/Activity/${t.id}`}
                     className="grid min-h-[68px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3.5 border-b border-[#EEF0F8] last:border-b-0 md:grid-cols-[auto_minmax(0,2fr)_1fr_1fr_auto]"
                   >
-                    <span className={`grid h-11 w-11 place-items-center rounded-2xl ${kindStyle[t.kind].tint}`}>
-                      <Icon d={kindStyle[t.kind].d} />
+                    <span className={`grid h-11 w-11 place-items-center rounded-2xl ${(KIND_STYLE[t.type] ?? KIND_STYLE.transfer).tint}`}>
+                      <Icon d={(KIND_STYLE[t.type] ?? KIND_STYLE.transfer).d} />
                     </span>
                     <div className="min-w-0 py-3">
                       <p className="truncate font-bold">{t.name}</p>
                       <p className="truncate text-[13px] font-medium text-[#575E80]">
                         <span className="md:hidden">{t.method} · </span>
-                        {t.time}
+                        {timeLabel(t.createdAt)}
                       </p>
                     </div>
                     <span className="hidden text-sm font-semibold text-[#575E80] md:block">{t.method}</span>
                     <span className="hidden md:block">
                       <span
                         className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                          t.status === "Completed" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                          t.status === "completed" ? "bg-emerald-100 text-emerald-800" : t.status === "pending" ? "bg-amber-100 text-amber-800" : "bg-rose-100 text-rose-800"
                         }`}
                       >
-                        {t.status}
+                        <span className="capitalize">{t.status}</span>
                       </span>
                     </span>
                     <div className="text-right">
-                      <p className={`whitespace-nowrap font-extrabold tabular-nums ${t.amount > 0 ? "text-emerald-700" : ""}`}>
-                        {signed(t.amount)}
+                      <p className={`whitespace-nowrap font-extrabold tabular-nums ${t.signedAmount > 0 ? "text-emerald-700" : ""}`}>
+                        {signed(t.signedAmount)}
                       </p>
-                      {t.status === "Pending" && (
-                        <p className="text-xs font-bold text-amber-700 md:hidden">Pending</p>
+                      {t.status !== "completed" && (
+                        <p className="text-xs font-bold capitalize text-amber-700 md:hidden">{t.status}</p>
                       )}
                     </div>
+                  </Link>
                   </li>
                 ))}
               </ul>
             </section>
           ))}
+          {next && (
+            <div className="flex flex-col items-center gap-2">
+              {moreErr && <Alert>{moreErr}</Alert>}
+              <Button type="button" variant="secondary" loading={moreBusy} onClick={more}>
+                Load more
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </div>

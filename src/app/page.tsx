@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import React from 'react'
 import { Greeting, TodayLabel } from '@/_components/UserName'
+import { BalanceAmount, RecentTransactions } from '@/_components/HomeLive'
 
 type Transaction = {
   id: number
@@ -212,16 +213,9 @@ const Home = () => {
           <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-r from-[#2b3fbf] via-[#2d2a82] to-[#6a4be0] p-5 sm:p-7 text-white shadow-xl shadow-indigo-900/20">
             <div className="flex items-center gap-3 text-sm">
               <span className="text-white/80">Total balance</span>
-              <span className="rounded-full bg-lime-300 px-3 py-1 text-xs font-bold text-[#1d2a00]">
-                +8.4% this month
-              </span>
             </div>
 
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-lg font-medium text-white/70">EGP</span>
-              <span className="text-4xl font-extrabold tracking-tight sm:text-5xl xl:text-6xl">24,580</span>
-              <span className="text-2xl font-bold text-white/60 sm:text-3xl">.75</span>
-            </div>
+            <BalanceAmount />
 
             {/* Sparkline */}
             <svg
@@ -272,52 +266,7 @@ const Home = () => {
               </Link>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-slate-100 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <th className="py-3 font-bold">Transaction</th>
-                    <th className="hidden py-3 font-bold md:table-cell">Method</th>
-                    <th className="hidden py-3 font-bold md:table-cell">Time</th>
-                    <th className="hidden py-3 font-bold md:table-cell">Status</th>
-                    <th className="py-3 text-right font-bold">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {transactions.map((t) => (
-                    <tr key={t.id} className="border-b border-slate-100 last:border-0">
-                      <td className="py-4">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`flex h-10 w-10 items-center justify-center rounded-xl ${t.iconBg} ${t.iconColor}`}
-                          >
-                            {t.icon}
-                          </span>
-                          <span>
-                            <span className="block font-semibold text-slate-600">{t.name}</span>
-                            <span className="block text-xs text-slate-500 md:hidden">Today · {t.time}</span>
-                          </span>
-                        </div>
-                      </td>
-                      <td className="hidden py-4 text-slate-600 md:table-cell">{t.method}</td>
-                      <td className="hidden py-4 text-slate-600 md:table-cell">{t.time}</td>
-                      <td className="hidden py-4 md:table-cell">
-                        <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                          {t.status}
-                        </span>
-                      </td>
-                      <td
-                        className={`whitespace-nowrap py-4 pl-2 text-right text-sm font-bold sm:text-base ${
-                          t.amount > 0 ? 'text-emerald-700' : 'text-[#0f1233]'
-                        }`}
-                      >
-                        {formatAmount(t.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <RecentTransactions />
           </section>
         </div>
 

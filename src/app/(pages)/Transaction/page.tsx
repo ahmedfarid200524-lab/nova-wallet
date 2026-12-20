@@ -1,7 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { api, ApiClientError, messageOf, type Tx, type WalletView } from "@/lib/api";
+import { useApi } from "@/lib/useApi";
+import { useIntentKey } from "@/lib/useIntentKey";
 
 /* NOVA "Send money" page. Tailwind CSS v3+.
    Four steps, as in the design:
@@ -9,19 +12,11 @@ import Link from "next/link";
    Phones: one step at a time with a full-width action button.
    lg+: the same steps beside a sticky transfer summary. */
 
-type Contact = { id: number; name: string; handle: string; initials: string; tint: string };
-
-const contacts: Contact[] = [
-  { id: 1, name: "Sara Ali", handle: "nova.me/sara", initials: "SA", tint: "bg-indigo-100 text-indigo-700" },
-  { id: 2, name: "Omar Hassan", handle: "+20 111 234 5678", initials: "OH", tint: "bg-emerald-100 text-emerald-700" },
-  { id: 3, name: "Mona Samir", handle: "nova.me/mona", initials: "MS", tint: "bg-orange-100 text-orange-800" },
-  { id: 4, name: "Youssef Nabil", handle: "+20 122 987 6543", initials: "YN", tint: "bg-purple-100 text-purple-700" },
-];
+type Contact = { id: string; name: string; handle: string; initials: string; tint: string };
 
 type Method = "nova" | "bank";
 type Step = 1 | 2 | 3 | 4;
 
-const BALANCE = 24580.75;
 const FEE = 0;
 const STEPS = ["Recipient", "Amount", "Review"];
 const TITLES: Record<Step, string> = {
@@ -67,35 +62,50 @@ const initialsOf = (name: string) =>
     .join("") || "?";
 
 const Transaction = () => {
+  const wallet = useApi<WalletView>("/wallet");
+  const BALANCE = wallet.data?.balance ?? 0;
+  const perTx = wallet.data?.limits.perTransaction ?? Infinity;
   const [step, setStep] = useState<Step>(1);
   const [method, setMethod] = useState<Method>("nova");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [query, setQuery] = useState("");
-  const [iban, setIban] = useState("");
-  const [holder, setHolder] = useState("");
+    const [query, setQuery] = useState("");
+  const [found, setFound] = useState<Contact | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupErr, setLookupErr] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ id: string; phoneHint?: string; devCode?: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [sentTx, setSentTx] = useState<Tx | null>(null);
+  const [newBalance, setNewBalance] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [shareMsg, setShareMsg] = useState("");
 
-  const contact = contacts.find((c) => c.id === selectedId) ?? null;
-  const bankReady = iban.replace(/\s/g, "").length >= 8 && holder.trim().length > 1;
-
-  const recipient: Contact | null =
-    method === "nova"
-      ? contact
-      : bankReady
-        ? { id: 0, name: holder.trim(), handle: iban.trim(), initials: initialsOf(holder), tint: "bg-sky-100 text-sky-700" }
-        : null;
+  const recipient: Contact | null = method === "nova" ? found : null;
 
   const value = parseFloat(amount) || 0;
   const overBalance = value + FEE > BALANCE;
-  const amountOk = value > 0 && !overBalance;
+  const overLimit = value > perTx;
+  const amountOk = value > 0 && !overBalance && !overLimit && !!wallet.data;
 
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return contacts.filter((c) => c.name.toLowerCase().includes(q) || c.handle.toLowerCase().includes(q));
-  }, [query]);
+  const key = useIntentKey(`${found?.id}|${value}|${note}`);
+
+  const find = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = query.trim();
+    if (q.length < 3 || lookupBusy) return;
+    setLookupBusy(true);
+    setLookupErr("");
+    setFound(null);
+    try {
+      const r = await api<{ walletId: string; name: string; phoneHint: string }>("/transfers/lookup", { body: { to: q } });
+      setFound({ id: r.walletId, name: r.name, handle: r.phoneHint, initials: initialsOf(r.name), tint: "bg-indigo-100 text-indigo-700" });
+    } catch (err) {
+      setLookupErr(messageOf(err));
+    } finally {
+      setLookupBusy(false);
+    }
+  };
 
   const onAmount = (v: string) => {
     if (/^\d{0,8}(\.\d{0,2})?$/.test(v)) setAmount(v);
@@ -112,31 +122,101 @@ const Transaction = () => {
 
   const canContinue = step === 1 ? !!recipient : step === 2 ? amountOk : step === 3 ? !!recipient && amountOk : true;
 
+  const start = async () => {
+    if (!found || !amountOk || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ transaction: Tx; challenge: { phoneHint?: string; devCode?: string } | null }>("/transfers", {
+        body: { to: query.trim() || found.handle, amount: value, ...(note.trim() ? { note: note.trim() } : {}) },
+        idempotencyKey: key.get(),
+      });
+      if (r.transaction.status === "completed") {
+        finish(r.transaction);
+      } else {
+        setPending({ id: r.transaction.id, phoneHint: r.challenge?.phoneHint, devCode: r.challenge?.devCode });
+        setCode("");
+      }
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status !== 0 && err.status < 500) key.reset();
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = (t: Tx) => {
+    key.reset();
+    setSentTx(t);
+    setPending(null);
+    setStep(4);
+    void wallet.reload().then(() => undefined);
+  };
+
+  const confirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pending || code.length !== 6 || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ transaction: Tx; balance: number }>(`/transfers/${pending.id}/confirm`, { body: { code } });
+      setNewBalance(r.balance);
+      finish(r.transaction);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    if (!pending) return;
+    setError("");
+    try {
+      const r = await api<{ phoneHint?: string; devCode?: string }>(`/transfers/${pending.id}/resend-otp`, { method: "POST" });
+      setPending({ ...pending, phoneHint: r.phoneHint, devCode: r.devCode });
+      setCode("");
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  };
+
+  const cancelPending = async () => {
+    if (pending) await api(`/transfers/${pending.id}/cancel`, { method: "POST" }).catch(() => undefined);
+    key.reset();
+    setPending(null);
+    setCode("");
+    setError("");
+  };
+
   const next = () => {
     if (!canContinue) return;
+    if (step === 3) return void start();
     if (step < 4) setStep((s) => (s + 1) as Step);
   };
 
   const back = () => setStep((s) => (s > 1 ? ((s - 1) as Step) : s));
 
-  const pickContact = (id: number) => {
-    setSelectedId(id);
-    setQuery("");
-    setStep(2); // tapping a contact moves straight to the amount, as in the design
+  const pickContact = () => {
+    setStep(2);
   };
 
   const restart = () => {
     setStep(1);
-    setSelectedId(null);
+    setFound(null);
+    setLookupErr("");
+    setError("");
+    setPending(null);
+    setSentTx(null);
+    setNewBalance(null);
+    void wallet.reload();
     setAmount("");
     setNote("");
-    setIban("");
-    setHolder("");
     setShareMsg("");
   };
 
   const shareReceipt = async () => {
-    const text = `NOVA receipt: EGP ${fmt(value)} sent to ${recipient?.name}.`;
+    const text = `NOVA receipt: EGP ${fmt(value)} sent to ${recipient?.name}${sentTx ? ` (ref ${sentTx.id})` : ""}.`;
     try {
       if (navigator.share) {
         await navigator.share({ title: "NOVA receipt", text });
@@ -161,10 +241,15 @@ const Transaction = () => {
           </span>
           <h1 className="mt-4 text-2xl font-extrabold tracking-tight sm:text-3xl">Money sent</h1>
           <p className="text-[#575E80]">
-            <b className="tabular-nums text-[#0B1030]">EGP {fmt(value)}</b> is on its way to
+            <b className="tabular-nums text-[#0B1030]">EGP {fmt(value)}</b> has been sent to
             <br />
             {recipient?.name}.
           </p>
+          {newBalance !== null && (
+            <p className="text-sm font-semibold text-[#575E80]">
+              New balance: <b className="tabular-nums text-[#0B1030]">EGP {fmt(newBalance)}</b>
+            </p>
+          )}
           <div className="mt-4 flex w-full flex-col gap-3">
             <button
               onClick={shareReceipt}
@@ -261,67 +346,57 @@ const Transaction = () => {
                 </div>
 
                 {method === "nova" ? (
-                  <>
+                  <form onSubmit={find} className="flex flex-col gap-4">
                     <div>
                       <label htmlFor="recipient-search" className="mb-2 block text-[13px] font-bold text-[#3C4268]">
-                        Search
+                        Phone number, NOVA ID or wallet ID
                       </label>
                       <div className="flex h-14 items-center gap-2.5 rounded-2xl border-[1.5px] border-[#E1E4F0] bg-[#F3F4FA] px-4 text-[#575E80] focus-within:border-[#3D5AFE] focus-within:bg-white">
                         <Icon d={P.search} />
                         <input
                           id="recipient-search"
                           value={query}
-                          onChange={(e) => setQuery(e.target.value)}
-                          placeholder="Name, phone or NOVA ID"
+                          onChange={(e) => {
+                            setQuery(e.target.value);
+                            setFound(null);
+                            setLookupErr("");
+                          }}
+                          placeholder="01012345678 or nova.me/sara"
                           className="min-w-0 flex-1 bg-transparent font-semibold text-[#0B1030] outline-none placeholder:text-[#575E80]"
                         />
                       </div>
                     </div>
-
-                    <div>
-                      <span className="mb-2 block text-xs font-extrabold tracking-[0.08em] text-[#575E80]">
-                        {query.trim() ? "RESULTS" : "RECENT"}
-                      </span>
-                      <ul className="grid gap-2.5 sm:grid-cols-2">
-                        {(query.trim() ? matches : contacts).map((c) => {
-                          const on = c.id === selectedId;
-                          return (
-                            <li key={c.id}>
-                              <button
-                                onClick={() => pickContact(c.id)}
-                                aria-pressed={on}
-                                className={`flex min-h-[68px] w-full items-center gap-3.5 rounded-[20px] border-[1.5px] px-3.5 py-2.5 text-left transition-colors ${
-                                  on ? "border-[#3D5AFE] bg-[#EEF1FF]" : "border-transparent bg-[#F7F8FD] hover:bg-[#EEF0F8]"
-                                }`}
-                              >
-                                <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full font-extrabold ${c.tint}`}>
-                                  {c.initials}
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate font-bold">{c.name}</span>
-                                  <span className="block truncate text-[13px] font-medium text-[#575E80]">{c.handle}</span>
-                                </span>
-                                <Icon d={P.chevron} className="h-5 w-5 text-[#8A90B2]" />
-                              </button>
-                            </li>
-                          );
-                        })}
-                        {query.trim() && matches.length === 0 && (
-                          <li className="text-sm font-semibold text-[#575E80]">No contacts match “{query}”.</li>
-                        )}
-                      </ul>
-                    </div>
-                  </>
+                    <button type="submit" disabled={query.trim().length < 3 || lookupBusy} className={primaryBtn}>
+                      {lookupBusy ? "Searching…" : "Find recipient"}
+                    </button>
+                    {lookupErr && (
+                      <p role="alert" className="text-sm font-bold text-[#B3263F]">
+                        {lookupErr}
+                      </p>
+                    )}
+                    {found && (
+                      <button
+                        type="button"
+                        onClick={pickContact}
+                        className="flex min-h-[68px] w-full items-center gap-3.5 rounded-[20px] border-[1.5px] border-[#3D5AFE] bg-[#EEF1FF] px-3.5 py-2.5 text-left"
+                      >
+                        <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full font-extrabold ${found.tint}`}>{found.initials}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-bold">{found.name}</span>
+                          <span className="block truncate text-[13px] font-medium text-[#575E80]">{found.handle}</span>
+                        </span>
+                        <Icon d={P.chevron} className="h-5 w-5 text-[#8A90B2]" />
+                      </button>
+                    )}
+                  </form>
                 ) : (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="iban" className="mb-2 block text-[13px] font-bold text-[#3C4268]">IBAN or account number</label>
-                      <input id="iban" value={iban} onChange={(e) => setIban(e.target.value)} placeholder="EG00 0000 0000 0000" className={inputCls} />
-                    </div>
-                    <div>
-                      <label htmlFor="holder" className="mb-2 block text-[13px] font-bold text-[#3C4268]">Account holder</label>
-                      <input id="holder" value={holder} onChange={(e) => setHolder(e.target.value)} placeholder="Full name" className={inputCls} />
-                    </div>
+                  <div className="flex flex-col items-start gap-3">
+                    <p className="text-[15px] font-medium text-[#575E80]">
+                      To send money to a bank account, withdraw it to the account&apos;s IBAN.
+                    </p>
+                    <Link href="/Withdraw" className="flex h-12 items-center rounded-2xl bg-[#0B1030] px-5 text-sm font-bold text-white">
+                      Go to Withdraw
+                    </Link>
                   </div>
                 )}
               </>
@@ -346,6 +421,11 @@ const Transaction = () => {
                   <p className="mt-1.5 text-[13px] font-semibold text-[#575E80]">
                     Available EGP {fmt(BALANCE)} · Fee EGP {fmt(FEE)}
                   </p>
+                  {overLimit && !overBalance && (
+                    <p role="alert" className="mt-2 text-[13px] font-bold text-[#B3263F]">
+                      The most you can send at once is EGP {fmt(perTx)}.
+                    </p>
+                  )}
                   {overBalance && (
                     <p role="alert" className="mt-2 text-[13px] font-bold text-[#B3263F]">
                       That&apos;s more than your available balance.
@@ -418,7 +498,7 @@ const Transaction = () => {
                 <div>
                   <Row label="Transfer fee" value={`EGP ${fmt(FEE)}`} />
                   <Row label="Arrives" value="Instantly" accent />
-                  <Row label="From" value="NOVA wallet •••• 4821" />
+                  <Row label="From" value="Your NOVA wallet" />
                   <Row label="Total" value={`EGP ${fmt(value + FEE)}`} />
                 </div>
 
@@ -431,14 +511,49 @@ const Transaction = () => {
                     maxLength={60}
                     placeholder="What's it for?"
                     className={inputCls}
+                    disabled={!!pending}
                   />
                 </div>
+
+                {pending && (
+                  <form onSubmit={confirm} className="flex flex-col gap-3 rounded-2xl bg-[#F3F4FA] p-4">
+                    <p className="text-sm font-semibold text-[#3C4268]">
+                      Enter the 6-digit code we sent{pending.phoneHint ? ` to ${pending.phoneHint}` : ""} to approve this transfer.
+                    </p>
+                    <input
+                      aria-label="6-digit code"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="000000"
+                      className={`${inputCls} text-center text-2xl tracking-[0.4em]`}
+                    />
+                    {pending.devCode && (
+                      <p className="text-center text-xs font-semibold text-[#8A4B00]">Development only: your code is {pending.devCode}</p>
+                    )}
+                    <button type="submit" disabled={code.length !== 6 || busy} className={primaryBtn}>
+                      {busy ? "Sending…" : "Verify and send"}
+                    </button>
+                    <div className="flex justify-between text-sm font-bold text-[#2A3FD6]">
+                      <button type="button" onClick={resend}>Resend code</button>
+                      <button type="button" onClick={cancelPending}>Cancel transfer</button>
+                    </div>
+                  </form>
+                )}
               </>
+            )}
+
+            {error && (
+              <p role="alert" className="rounded-xl bg-[#FDECEF] px-3 py-2 text-sm font-bold text-[#B3263F]">
+                {error}
+              </p>
             )}
 
             {/* Action button (phones; the summary has its own on lg) */}
             <button
-              disabled={!canContinue}
+              disabled={!canContinue || busy || !!pending}
               onClick={next}
               className={`${primaryBtn} lg:hidden`}
             >
@@ -460,12 +575,12 @@ const Transaction = () => {
             ) : (
               <p className="pb-3.5 text-sm font-semibold text-[#575E80]">Choose a recipient to continue.</p>
             )}
-            <Row label="From" value="Wallet •••• 4821" />
+            <Row label="From" value="Your NOVA wallet" />
             {value > 0 && <Row label="Amount" value={`EGP ${fmt(value)}`} />}
             <Row label="Fee" value={`EGP ${fmt(FEE)}`} />
             <Row label="Arrives" value="Instantly" accent />
             <Row label="Available" value={`EGP ${fmt(BALANCE)}`} />
-            <button disabled={!canContinue} onClick={next} className={`${primaryBtn} mt-4`}>
+            <button disabled={!canContinue || busy || !!pending} onClick={next} className={`${primaryBtn} mt-4`}>
               {actionLabel}
             </button>
           </aside>
