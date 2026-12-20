@@ -23,7 +23,7 @@ export async function usage(d: DB, walletId: string, now = Date.now()) {
   const add = await d
     .prepare(
       `SELECT COALESCE(SUM(amount_minor), 0) AS n FROM transactions
-       WHERE recipient_wallet_id = ? AND type = 'add_money' AND created_at >= ?
+       WHERE recipient_wallet_id = ? AND type = 'add_money' AND method <> 'wallet' AND created_at >= ?
          AND status IN ('completed','pending')`,
     )
     .get(walletId, since) as { n: number };

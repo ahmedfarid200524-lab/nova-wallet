@@ -7,11 +7,16 @@ import {
   randomId,
   verifyPassword,
 } from "../lib/crypto";
+import { env } from "../env";
+import { credit } from "./ledger";
 import { ApiError, E } from "../lib/errors";
 import { maskPhone, normalizeEmail } from "../lib/identifiers";
 import { hit } from "../lib/rate-limit";
 import { addMs, nowIso, T } from "../lib/time";
 import { LOGIN } from "../policy";
+
+/** Test money given to each new wallet in demo mode: EGP 20,000. */
+const DEMO_CREDIT_MINOR = 20_000 * 100;
 import { audit } from "./audit";
 import { submitIdentity } from "./identity";
 import { notify } from "./notifications";
@@ -134,6 +139,17 @@ export async function verifyRegistration(actor: Actor, args: { challengeId: stri
         now,
         now,
       );
+
+      // Demo mode only: every new wallet starts with test money so the app can be tried.
+      if (env().demoMode) {
+        const gift = randomId("txn");
+        await d.prepare(
+          `INSERT INTO transactions (id, type, status, amount_minor, recipient_wallet_id, method,
+             counterparty_name, created_by, created_at, updated_at, completed_at)
+           VALUES (?, 'add_money', 'completed', ?, ?, 'wallet', 'NOVA demo credit', ?, ?, ?, ?)`,
+        ).run(gift, DEMO_CREDIT_MINOR, walletId, user.id, now, now, now);
+        await credit(d, walletId, DEMO_CREDIT_MINOR, gift, now);
+      }
 
       if (user.pending_card_json) {
         const c = JSON.parse(user.pending_card_json) as CardToken;
